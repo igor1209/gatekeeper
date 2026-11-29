@@ -1,0 +1,178 @@
+"""Servidor FastAPI: recebe o webhook de comentários e dispara a DM."""
+import logging
+import os
+from datetime import datetime
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import PlainTextResponse
+
+from .config import Settings, load_settings
+from .db import Database
+from .matcher import contains_keyword
+from .meta import MetaClient, MetaError, postback_button, url_button
+from .posts import PostConfig, load_posts, split_message
+from .webhook import Comment, Postback, parse_comments, parse_postbacks, valid_signature
+
+log = logging.getLogger("bot")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+
+class State:
+    def __init__(self, settings: Settings, db: Database, meta: MetaClient, posts: dict[str, PostConfig]):
+        self.settings, self.db, self.meta, self.posts = settings, db, meta, posts
+        self._ts_cache: dict = {}
+
+    def post_for(self, media_id: str) -> PostConfig | None:
+        """Config do post: por media_id, ou a entrada "*" (posts novos, filtrados pela data de corte)."""
+        cfg = self.posts.get(media_id)
+        if cfg is not None:
+            return cfg
+        cfg = self.posts.get("*")
+        if cfg is None:
+            return None
+        if cfg.only_posts_after and not self._published_after(media_id, cfg.only_posts_after):
+            return None
+        return cfg
+
+    def _published_after(self, media_id: str, cutoff_iso: str) -> bool:
+        if media_id not in self._ts_cache:
+            try:
+                self._ts_cache[media_id] = self.meta.media_timestamp(media_id)
+            except MetaError as exc:  # sem a data, não arrisca: ignora
+                log.error("não consegui ler a data do post %s: %s", media_id, exc)
+                return False
+        return self._ts_cache[media_id] > datetime.fromisoformat(cutoff_iso)
+
+
+def handle_comment(c: Comment, st: State) -> None:
+    if c.is_reply or c.user_id == st.settings.ig_id:
+        return
+    post = st.post_for(c.media_id)
+    if post is None:
+        log.info("ignorado: post %s sem config (comentário de @%s)", c.media_id, c.username)
+        return
+    if not contains_keyword(c.text, post.keyword):
+        return
+    if not st.db.claim(c.comment_id, c.media_id, c.user_id, c.username, c.text):
+        log.info("duplicado: @%s já recebeu no post %s", c.username, c.media_id)
+        return
+    try:
+        if post.gate:  # 1ª mensagem: só o botão; os links saem depois do follow
+            st.meta.private_reply_buttons(
+                c.comment_id, post.gate_text, [postback_button(post.gate_button, f"get:{c.media_id}")])
+        else:
+            st.meta.private_reply(c.comment_id, post.render_dm())
+    except MetaError as exc:
+        st.db.mark(c.comment_id, "error", str(exc))
+        log.error("falha na DM para @%s: %s", c.username, exc)
+        return
+    st.db.mark(c.comment_id, "sent")
+    st.db.set_stage(c.comment_id, "gate_sent" if post.gate else "delivered")
+    log.info("DM enviada para @%s (post %s, gate=%s)", c.username, c.media_id, post.gate)
+    try:
+        st.meta.reply_to_comment(c.comment_id, post.public_reply)
+    except MetaError as exc:  # a DM já foi: só registra
+        st.db.mark(c.comment_id, "sent", f"resposta pública falhou: {exc}")
+        log.warning("resposta pública falhou para @%s: %s", c.username, exc)
+
+
+def _send_long(user_id: str, text: str, st: "State") -> None:
+    for chunk in split_message(text):
+        st.meta.send_text(user_id, chunk)
+
+
+def _deliver_links(user_id: str, post: PostConfig, st: State) -> None:
+    if post.links_mode == "text":  # tudo em uma única mensagem
+        _send_long(user_id, post.links_message(), st)
+        return
+    try:
+        for i, group in enumerate(post.link_groups()):
+            text = post.links_text if i == 0 else post.links_more_text
+            st.meta.send_buttons(user_id, text, [url_button(t, u) for t, u in group])
+    except MetaError as exc:  # botões falharam: manda os links em texto
+        log.warning("botões de links falharam (%s); enviando texto", exc)
+        _send_long(user_id, post.links_message(), st)
+
+
+def handle_postback(pb: Postback, st: State) -> None:
+    action, _, media_id = pb.payload.partition(":")
+    post = st.post_for(media_id)
+    if action not in ("get", "chk") or post is None or pb.user_id == st.settings.ig_id:
+        return
+    row = st.db.lookup(media_id, pb.user_id)
+    if row is None:
+        log.info("postback sem comentário prévio (user %s, post %s)", pb.user_id, media_id)
+        return
+    comment_id, _status, stage = row
+    if stage == "delivered":
+        log.info("postback repetido: user %s já recebeu os links", pb.user_id)
+        return
+    try:
+        follows = st.meta.follows_business(pb.user_id)
+    except MetaError as exc:
+        log.error("não consegui checar follow de %s: %s", pb.user_id, exc)
+        follows = False
+    try:
+        if follows:
+            _deliver_links(pb.user_id, post, st)
+            st.db.set_stage(comment_id, "delivered")
+            log.info("links entregues para user %s (post %s)", pb.user_id, media_id)
+        else:
+            text = post.follow_text if action == "get" else post.not_following_text
+            st.meta.send_buttons(pb.user_id, post.fmt(text), [
+                postback_button(post.follow_check_button, f"chk:{media_id}"),
+                url_button(post.fmt(post.follow_button), f"https://instagram.com/{post.account}"),
+            ])
+            log.info("follow pendente para user %s (post %s)", pb.user_id, media_id)
+    except MetaError as exc:
+        st.db.mark(comment_id, "error", str(exc))
+        log.error("falha ao responder postback de %s: %s", pb.user_id, exc)
+
+
+def build_state(settings: Settings) -> State:
+    os.makedirs(os.path.dirname(settings.db_path) or ".", exist_ok=True)
+    return State(settings, Database(settings.db_path), MetaClient(settings), load_posts(settings.posts_file))
+
+
+def create_app(state: State | None = None) -> FastAPI:
+    app = FastAPI(title="Comment-to-DM bot")
+    app.state.bot = state or build_state(load_settings())
+
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
+    @app.get("/webhook")
+    def verify(
+        mode: str = Query("", alias="hub.mode"),
+        token: str = Query("", alias="hub.verify_token"),
+        challenge: str = Query("", alias="hub.challenge"),
+    ):
+        expected = app.state.bot.settings.verify_token
+        if mode == "subscribe" and expected and token == expected:
+            return PlainTextResponse(challenge)
+        raise HTTPException(status_code=403, detail="verify token inválido")
+
+    @app.post("/webhook")
+    async def receive(request: Request, background: BackgroundTasks):
+        raw = await request.body()
+        st: State = app.state.bot
+        if not valid_signature(raw, request.headers.get("X-Hub-Signature-256"), st.settings.app_secret):
+            raise HTTPException(status_code=403, detail="assinatura inválida")
+        body = await request.json()
+        for comment in parse_comments(body):
+            log.info("comentário de @%s no post %s: %r", comment.username, comment.media_id, comment.text[:80])
+            background.add_task(handle_comment, comment, st)
+        for pb in parse_postbacks(body):
+            log.info("toque em botão de user %s: %s", pb.user_id, pb.payload)
+            background.add_task(handle_postback, pb, st)
+        return Response(status_code=200)  # responder rápido; a Meta reenvia se demorar
+
+    return app
+
+
+def _lazy_app():  # uvicorn app.main:app
+    return create_app()
+
+
+app = _lazy_app() if os.environ.get("BOT_NO_AUTOSTART") != "1" else None

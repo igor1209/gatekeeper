@@ -1,0 +1,51 @@
+# Copie para posts.yaml e ajuste. Uma entrada por post.
+# media_id: ID do post (rode scripts/list_media.py) ou "*" = qualquer post (use com only_posts_after).
+posts:
+  # Post fixado, com a trava de seguidores e uma lista de links.
+  - name: exemplo-guia
+    media_id: "17900000000000000"
+    keyword: "guia"                  # ignora maiúsculas, minúsculas e acentos
+    gate: true                       # true = botão -> checa follow -> entrega
+    account: "seu_usuario"           # conta que a pessoa precisa seguir
+    public_reply: "Te mandei na DM ✅"
+    links_text: "Tá na mão! Aqui está o material ⬇️"
+    links:
+      - "Guia: https://example.com/guia"
+      - "Checklist: https://example.com/checklist"
+
+  # Post fixado, com mensagem final livre (enviada como está; dividida se passar de 1000 bytes).
+  - name: exemplo-mensagem-livre
+    media_id: "17900000000000001"
+    keyword: "codigo"
+    gate: true
+    account: "seu_usuario"
+    public_reply: "Te mandei na DM ✅"
+    final_message: |
+      Oi! Aqui está o que você pediu:
+
+      https://example.com/repositorio
+
+  # Sem trava: manda a DM direto, sem botão nem checagem de follow.
+  - name: exemplo-sem-trava
+    media_id: "17900000000000002"
+    keyword: "link"
+    gate: false
+    public_reply: "Te mandei na DM ✅"
+    dm_text: |
+      Oi! Aqui está:
+
+      {links}
+    links:
+      - "Material: https://example.com/material"
+
+  # "*" = post novo: só vale para posts publicados depois da data de corte.
+  # Se a data do post não puder ser lida, o comentário é ignorado.
+  - name: exemplo-post-novo
+    media_id: "*"
+    only_posts_after: "2026-01-01T09:00:00-03:00"
+    keyword: "quero"
+    gate: true
+    account: "seu_usuario"
+    public_reply: "Te mandei na DM ✅"
+    links:
+      - "Material: https://example.com/novo"

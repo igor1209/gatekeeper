@@ -1,0 +1,10 @@
+# segredos e dados locais: nunca commitar
+.env
+data/
+posts.yaml
+fly.toml
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
