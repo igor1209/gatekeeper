@@ -8,3 +8,6 @@ fly.toml
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# fontes do logotipo, fora do repositório
+branding/

@@ -1,44 +1,113 @@
-# Gatekeeper
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <img src="assets/logo.png" width="200" alt="Gatekeeper, o guarda de bigode de morsa">
+  </picture>
+</p>
 
-Bot que transforma comentários do Instagram em DMs. A pessoa comenta uma palavra-chave num post, o bot responde o comentário e libera o material na DM, **só para quem segue a conta**.
+<h1 align="center">Gatekeeper</h1>
 
-Usa a API oficial da Meta (webhooks + Graph API). Sem scraping e sem login por senha.
+<p align="center">
+  <em>Ele não sorri. Ele confere se você segue. Aí abre a porta.</em>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.12-111111?style=flat-square" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/FastAPI-111111?style=flat-square" alt="FastAPI">
+  <img src="https://img.shields.io/badge/SQLite-111111?style=flat-square" alt="SQLite">
+  <img src="https://img.shields.io/badge/Docker-111111?style=flat-square" alt="Docker">
+  <img src="https://img.shields.io/badge/API%20oficial%20da%20Meta-111111?style=flat-square" alt="API oficial da Meta">
+  <img src="https://img.shields.io/badge/licen%C3%A7a-MIT-111111?style=flat-square" alt="Licença MIT">
+</p>
+
+---
+
+Você conhece o cara. Boné preto, bigode de morsa, uma sobrancelha sempre erguida. Fica na porta e não deixa ninguém passar sem saber se a pessoa segue a conta.
+
+O Gatekeeper põe esse cara no seu Instagram. A pessoa comenta uma palavra-chave no post, ele responde o comentário, manda uma DM com um botão, confere se ela segue o perfil e só então entrega o material.
+
+Tudo pela API oficial da Meta: webhooks e Graph API. Sem scraping, sem login por senha.
 
 > Projeto pessoal, sem vínculo com a Meta. Use dentro das [políticas da Meta](https://developers.facebook.com/docs/messenger-platform/policy/).
 
 ## Como funciona
 
+```mermaid
+flowchart TD
+    A["Comentário 'GUIA' no post"] --> B["Webhook de comentários<br/>valida a assinatura"]
+    B --> C{"A palavra-chave<br/>bate com o post?"}
+    C -- não --> X["Ignora"]
+    C -- sim --> D["Reserva no SQLite<br/>1 por pessoa por post"]
+    D --> E["Responde o comentário<br/>+ DM com botão"]
+    E --> F["Pessoa toca no botão<br/>webhook de postback"]
+    F --> G{"Segue a conta?"}
+    G -- não --> H["Pede o follow<br/>'Já estou seguindo' / 'Seguir'"]
+    H --> F
+    G -- sim --> I["Entrega o material"]
 ```
-comentário "SKILLS" no post
-        |
-        v
-  webhook (comments) --> valida assinatura --> acha o post na config
-        |
-        v
-  palavra-chave bate? --> reserva no SQLite (1 por pessoa por post)
-        |
-        v
-  DM com botão  +  resposta pública no comentário
-        |
-   pessoa toca no botão (webhook messaging_postbacks)
-        |
-        v
-  segue a conta?  --não--> pede o follow (botões "Já estou seguindo" / "Seguir")
-        |sim
-        v
-  entrega o material (texto, dividido se passar de 1000 bytes)
+
+Na prática, para um post com a palavra `guia`:
+
 ```
+Comentário    guia
+Resposta      Te mandei na DM ✅
+DM            [ ➡️ CLICA AQUI ⬅️ ]
+              (não segue)  -> [ ➡️ Já estou seguindo ]  [ ➡️ Seguir @sua_conta ]
+              (segue)      -> Tá na mão! Aqui está o material ⬇️
+                              Guia: https://example.com/guia
+```
+
+Os textos de cada passo são configuráveis por post.
 
 ## Recursos
 
-- **Palavra-chave tolerante:** ignora maiúsculas, minúsculas e acentos.
-- **Trava de seguidores:** checa `is_user_follow_business` antes de liberar. Pode ser desligada por post.
-- **Sem duplicidade:** índice único `(post, pessoa)` no SQLite. Entregas repetidas do webhook não geram DM repetida.
-- **Config por post** em YAML: palavra-chave, textos, links, mensagem livre.
-- **Posts novos sem redeploy:** regra `"*"` com data de corte. Se a data do post não puder ser lida, o comentário é ignorado.
-- **Mensagens longas:** divide por parágrafo para respeitar o limite de 1000 bytes por texto.
-- **Segurança:** valida `X-Hub-Signature-256` (HMAC-SHA256 com o App Secret), responde 200 rápido e processa em segundo plano. Segredos só em variáveis de ambiente.
-- **Logs:** quem comentou, se enviou e o erro de cada tentativa, na tabela `events`.
+- **Palavra-chave tolerante.** Ignora maiúsculas, minúsculas e acentos.
+- **Trava de seguidores.** Checa `is_user_follow_business` antes de liberar. Dá para desligar por post.
+- **Sem duplicidade.** Índice único `(post, pessoa)` no SQLite: se o webhook chegar duas vezes, a DM sai uma só.
+- **Config por post em YAML.** Palavra-chave, textos, links, mensagem livre.
+- **Posts novos sem redeploy.** A regra `"*"` vale para qualquer post publicado depois de uma data de corte. Se a data do post não puder ser lida, o comentário é ignorado.
+- **Mensagens longas.** Divide por parágrafo para respeitar o limite de 1000 bytes por texto.
+- **Segurança.** Valida `X-Hub-Signature-256` (HMAC-SHA256 com o App Secret), responde 200 rápido e processa em segundo plano. Segredos só em variáveis de ambiente.
+- **Logs.** Quem comentou, se enviou e o erro de cada tentativa, na tabela `events`.
+
+## Começando
+
+Você precisa de uma conta profissional do Instagram e de um app Business na Meta.
+
+1. **App na Meta.** Crie um app Business com o caso de uso de Instagram (API setup with Unified login), adicione a conta como testadora e gere o token de usuário de sistema.
+2. **Webhook.** Aponte a Callback URL para `https://SEU_DOMINIO/webhook`, use o mesmo `VERIFY_TOKEN` do `.env` e assine os campos `comments` e `messaging_postbacks`.
+3. **Permissões.** `instagram_basic`, `instagram_manage_comments` e `instagram_manage_messages`.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env              # preencha token, App Secret e verify token
+cp posts.example.yaml posts.yaml  # ajuste posts, palavras e textos
+python -m scripts.list_media      # pega os media_id dos seus posts
+uvicorn app.main:app --port 8000
+```
+
+Para testar localmente, exponha a porta com um túnel HTTPS, por exemplo `cloudflared tunnel --url http://localhost:8000`.
+
+## Configurando um post
+
+Uma entrada por post em `posts.yaml`:
+
+```yaml
+posts:
+  - name: exemplo-guia
+    media_id: "17900000000000000"   # rode scripts/list_media.py
+    keyword: "guia"
+    gate: true                      # true = botão -> checa follow -> entrega
+    account: "seu_usuario"          # conta que a pessoa precisa seguir
+    public_reply: "Te mandei na DM ✅"
+    links_text: "Tá na mão! Aqui está o material ⬇️"
+    links:
+      - "Guia: https://example.com/guia"
+      - "Checklist: https://example.com/checklist"
+```
+
+Mais exemplos em [posts.example.yaml](posts.example.yaml): mensagem final livre, post sem trava (`gate: false`) e posts novos com `media_id: "*"`.
 
 ## Stack
 
@@ -57,29 +126,8 @@ app/
 scripts/list_media.py    lista os posts e seus media_id
 tests/                   testes do fluxo e dos parsers
 deploy/                  Caddy + script de setup de VM
+assets/                  logotipo (PNG e SVG, claro e escuro)
 ```
-
-## Configuração
-
-1. **App na Meta:** crie um app Business com o caso de uso de Instagram (API setup with Unified login), adicione a conta como testadora e gere o token de usuário de sistema.
-2. **Webhook:** aponte a Callback URL para `https://SEU_DOMINIO/webhook`, use o mesmo `VERIFY_TOKEN` do `.env` e assine os campos `comments` e `messaging_postbacks`.
-3. **Permissões:** `instagram_basic`, `instagram_manage_comments` e `instagram_manage_messages`.
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env            # preencha token, App Secret e verify token
-cp posts.example.yaml posts.yaml  # ajuste posts, palavras e textos
-python -m scripts.list_media    # pega os media_id dos seus posts
-```
-
-## Rodar
-
-```bash
-uvicorn app.main:app --port 8000
-```
-
-Para testar localmente, exponha a porta com um túnel HTTPS (por exemplo `cloudflared tunnel --url http://localhost:8000`).
 
 ## Testes
 
@@ -89,7 +137,7 @@ pytest
 
 ## Deploy
 
-**Fly.io** (uma máquina pequena e um volume para o SQLite):
+**Fly.io**, uma máquina pequena e um volume para o SQLite:
 
 ```bash
 cp fly.toml.example fly.toml    # troque o nome do app
@@ -110,8 +158,17 @@ fly deploy --ha=false
 
 ## Privacidade
 
-O banco guarda o @ e o ID de quem comentou, para evitar envio duplicado. Não versione o `data/`, o `.env`, o `posts.yaml` nem o `fly.toml`, todos no `.gitignore`.
+O banco guarda o @ e o ID de quem comentou, para evitar envio duplicado. Não versione o `data/`, o `.env`, o `posts.yaml` nem o `fly.toml`: todos estão no `.gitignore`.
 
 ## Licença
 
-MIT
+[MIT](LICENSE)
+
+---
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.png">
+    <img src="assets/wordmark.png" width="320" alt="Gatekeeper">
+  </picture>
+</p>
