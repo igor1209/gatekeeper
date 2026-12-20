@@ -8,8 +8,8 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Res
 from fastapi.responses import PlainTextResponse
 
 from .config import Settings
-from .meta import MetaError, app_secret_proof
-from .webhook import MAX_BODY, valid_signature
+from .meta import MetaError, app_secret_proof, graph_json
+from .webhook import read_signed_json
 
 log = logging.getLogger("bot")
 
@@ -41,15 +41,12 @@ class WhatsAppClient:
 
     def send_text(self, wa_id: str, text: str) -> dict:
         s = self._s
-        resp = self._http.post(
+        return graph_json(lambda: self._http.post(
             f"{s.graph_base}/{s.whatsapp_phone_id}/messages",
             json={"messaging_product": "whatsapp", "to": wa_id, "type": "text", "text": {"body": text}},
             params={"appsecret_proof": app_secret_proof(s.whatsapp_token, s.app_secret)},
             headers={"Authorization": f"Bearer {s.whatsapp_token}"},
-        )
-        if resp.status_code >= 400:
-            raise MetaError(f"{resp.status_code}: {resp.text[:300]}")
-        return resp.json()
+        ))
 
 
 def handle_inbound(m: Inbound, st) -> None:
@@ -91,16 +88,10 @@ def add_whatsapp_routes(app: FastAPI, st) -> None:
 
     @app.post("/whatsapp/webhook")
     async def wa_receive(request: Request, background: BackgroundTasks):
-        if int(request.headers.get("content-length") or 0) > MAX_BODY:
-            raise HTTPException(status_code=413, detail="corpo grande demais")
-        raw = await request.body()
-        if len(raw) > MAX_BODY:
-            raise HTTPException(status_code=413, detail="corpo grande demais")
-        if not valid_signature(raw, request.headers.get("X-Hub-Signature-256"), st.settings.app_secret):
-            raise HTTPException(status_code=403, detail="assinatura inválida")
+        body = await read_signed_json(request, st.settings.app_secret)
         if not st.settings.bot_enabled:  # mesmo interruptor de emergência do Instagram
             log.warning("BOT_ENABLED=false: evento do WhatsApp descartado")
             return Response(status_code=200)
-        for m in parse_inbound(await request.json()):
+        for m in parse_inbound(body):
             background.add_task(handle_inbound, m, st)
         return Response(status_code=200)  # responder rápido; a Meta reenvia se demorar

@@ -472,3 +472,113 @@ def test_whatsapp_client_sends_proof_and_payload():
     WhatsAppClient(WA_SETTINGS, httpx.Client(transport=httpx.MockTransport(handler))).send_text("5581", "olá")
     assert seen["url"].path.endswith("/123/messages") and seen["url"].params["appsecret_proof"]
     assert seen["body"] == {"messaging_product": "whatsapp", "to": "5581", "type": "text", "text": {"body": "olá"}}
+
+
+# --- robustez do backend ---
+def _signed_raw(client, path, raw: bytes, headers=None):
+    sig = "sha256=" + hmac.new(SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    return client.post(path, content=raw, headers={"X-Hub-Signature-256": sig, **(headers or {})})
+
+
+@pytest.mark.parametrize("path", ["/webhook", "/whatsapp/webhook"])
+def test_bad_json_and_non_object_body_are_400_not_500(path):
+    _, c = wa_client()
+    assert _signed_raw(c, path, b"{nao e json").status_code == 400
+    assert _signed_raw(c, path, b"[1,2]").status_code == 400
+    assert _signed_raw(c, path, b"\xff\xfe").status_code == 400
+
+
+@pytest.mark.parametrize("path", ["/webhook", "/whatsapp/webhook"])
+def test_malformed_content_length_is_400_not_500(path):
+    _, c = wa_client()
+    assert c.post(path, content=b"{}", headers={"content-length": "abc"}).status_code in (400, 413)
+    assert c.post(path, content=b"{}", headers={"content-length": "-5"}).status_code < 500
+
+
+class _Boom:
+    """Meta que explode com erro de rede/inesperado, não MetaError."""
+    def __getattr__(self, name):
+        def f(*a, **k):
+            raise RuntimeError("rede")
+        return f
+
+
+def test_unexpected_error_after_claim_marks_error_and_allows_retry():
+    st = make_state(_Boom())
+    handle_comment(comment("c1"), st)  # não pode propagar
+    assert st.db.status_of("c1") == "error"
+
+
+def test_meta_client_turns_network_and_json_errors_into_meta_error():
+    import httpx
+
+    from app.meta import MetaClient
+
+    def down(req):
+        raise httpx.ConnectError("x", request=req)
+
+    def html(req):
+        return httpx.Response(200, content=b"<html>")
+
+    s = Settings("IG", "tok", SECRET, "vt")
+    for h in (down, html):
+        m = MetaClient(s, httpx.Client(transport=httpx.MockTransport(h)))
+        for name, args in (("send_text", ("u", "x")), ("follows_business", ("u",)), ("media_timestamp", ("m",))):
+            with pytest.raises(MetaError):
+                getattr(m, name)(*args)
+    from app.whatsapp import WhatsAppClient
+    with pytest.raises(MetaError):
+        WhatsAppClient(WA_SETTINGS, httpx.Client(transport=httpx.MockTransport(down))).send_text("5581", "x")
+
+
+def test_meta_error_text_redacts_long_ids():
+    import httpx
+
+    from app.meta import MetaClient
+    m = MetaClient(Settings("IG", "tok", SECRET, "vt"), httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(400, text='{"error":{"message":"user 17841400000000000 bad"}}'))))
+    with pytest.raises(MetaError) as e:
+        m.send_text("u", "x")
+    assert "17841400000000000" not in str(e.value)
+
+
+def test_bad_timestamp_from_meta_is_meta_error():
+    import httpx
+
+    from app.meta import MetaClient
+    m = MetaClient(Settings("IG", "tok", SECRET, "vt"), httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"id": "m"}))))
+    with pytest.raises(MetaError):
+        m.media_timestamp("m")
+
+
+def test_cutoff_without_timezone_is_treated_as_utc():
+    st = make_state()
+    st.posts = {"*": PostConfig("n", "*", "skills", "ok", only_posts_after="2026-01-01T00:00:00")}
+    st.meta.timestamps["NEW"] = datetime(2026, 6, 1, tzinfo=UTC)
+    assert st.post_for("NEW") is not None
+
+
+def test_ts_cache_is_bounded():
+    st = make_state()
+    st.posts = {"*": PostConfig("n", "*", "skills", "ok", only_posts_after="2026-01-01T00:00:00+00:00")}
+    for i in range(2500):
+        st.meta.timestamps[f"m{i}"] = datetime(2026, 6, 1, tzinfo=UTC)
+        st.post_for(f"m{i}")
+    assert len(st._ts_cache) <= 2048
+
+
+def test_can_send_is_thread_safe():
+    import threading
+    st = make_state()
+    st.settings = Settings("IG", "tok", SECRET, "vt", max_sends_per_hour=50)
+    ok = []
+
+    def work():
+        for _ in range(50):
+            ok.append(st.can_send())
+
+    ts = [threading.Thread(target=work) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sum(ok) == 50

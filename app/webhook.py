@@ -1,7 +1,10 @@
 """Parser do evento e verificação da assinatura do webhook."""
 import hashlib
 import hmac
+import json
 from dataclasses import dataclass
+
+from fastapi import HTTPException, Request
 
 MAX_BODY = 256 * 1024  # webhooks da Meta são pequenos; recusa corpo maior antes de processar
 
@@ -64,3 +67,25 @@ def parse_comments(payload: dict) -> list[Comment]:
                 is_reply=bool(v.get("parent_id")),
             ))
     return out
+
+
+async def read_signed_json(request: Request, app_secret: str) -> dict:
+    """Lê o corpo do webhook: limite de tamanho, assinatura e JSON objeto. Falha vira 4xx, nunca 500."""
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="content-length inválido") from None
+    if declared > MAX_BODY:
+        raise HTTPException(status_code=413, detail="corpo grande demais")
+    raw = await request.body()
+    if len(raw) > MAX_BODY:
+        raise HTTPException(status_code=413, detail="corpo grande demais")
+    if not valid_signature(raw, request.headers.get("X-Hub-Signature-256"), app_secret):
+        raise HTTPException(status_code=403, detail="assinatura inválida")
+    try:
+        body = json.loads(raw)
+    except ValueError:  # inclui UnicodeDecodeError
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="JSON inválido")
+    return body

@@ -1,9 +1,10 @@
 """Servidor FastAPI: recebe o webhook de comentários e dispara a DM."""
 import logging
 import os
+import threading
 import time
 from collections import deque
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
@@ -14,12 +15,11 @@ from .matcher import contains_keyword
 from .meta import MetaClient, MetaError, postback_button, url_button
 from .posts import PostConfig, load_posts, split_message
 from .webhook import (
-    MAX_BODY,
     Comment,
     Postback,
     parse_comments,
     parse_postbacks,
-    valid_signature,
+    read_signed_json,
 )
 from .whatsapp import WhatsAppClient, add_whatsapp_routes
 
@@ -38,22 +38,27 @@ class State:
         self._sent: deque = deque()  # instantes dos envios na última hora
         self._fails = 0  # falhas seguidas da Meta
         self._paused_until = 0.0
+        self._lock = threading.Lock()  # as tarefas rodam em threadpool
 
     def can_send(self) -> bool:
         """Teto por hora + freio: 5 falhas seguidas da Meta pausam os envios por 15 min.
         shortcut: contadores em memória, zeram ao reiniciar; mover para o SQLite se isso virar problema."""
         now = time.monotonic()
-        while self._sent and now - self._sent[0] > 3600:
-            self._sent.popleft()
-        if now < self._paused_until or len(self._sent) >= self.settings.max_sends_per_hour:
-            return False
-        self._sent.append(now)
-        return True
+        with self._lock:
+            while self._sent and now - self._sent[0] > 3600:
+                self._sent.popleft()
+            if now < self._paused_until or len(self._sent) >= self.settings.max_sends_per_hour:
+                return False
+            self._sent.append(now)
+            return True
 
     def record(self, ok: bool) -> None:
-        self._fails = 0 if ok else self._fails + 1
-        if self._fails >= 5:
-            self._paused_until = time.monotonic() + 900
+        with self._lock:
+            self._fails = 0 if ok else self._fails + 1
+            paused = self._fails >= 5
+            if paused:
+                self._paused_until = time.monotonic() + 900
+        if paused:
             log.error("5 falhas seguidas da Meta: envios pausados por 15 min")
 
     def post_for(self, media_id: str) -> PostConfig | None:
@@ -69,13 +74,20 @@ class State:
         return cfg
 
     def _published_after(self, media_id: str, cutoff_iso: str) -> bool:
-        if media_id not in self._ts_cache:
+        ts = self._ts_cache.get(media_id)
+        if ts is None:
             try:
-                self._ts_cache[media_id] = self.meta.media_timestamp(media_id)
+                ts = self.meta.media_timestamp(media_id)
             except MetaError as exc:  # sem a data, não arrisca: ignora
                 log.error("não consegui ler a data do post %s: %s", media_id, exc)
                 return False
-        return self._ts_cache[media_id] > datetime.fromisoformat(cutoff_iso)
+            if len(self._ts_cache) >= 2048:  # limite: o dicionário não cresce sem fim
+                self._ts_cache.clear()
+            self._ts_cache[media_id] = ts
+        cutoff = datetime.fromisoformat(cutoff_iso)
+        if cutoff.tzinfo is None:  # data sem fuso no YAML: assume UTC em vez de estourar TypeError
+            cutoff = cutoff.replace(tzinfo=UTC)
+        return ts > cutoff
 
 
 def handle_comment(c: Comment, st: State) -> None:
@@ -102,10 +114,10 @@ def handle_comment(c: Comment, st: State) -> None:
                 c.comment_id, post.gate_text, [postback_button(post.gate_button, f"get:{c.media_id}")])
         else:
             st.meta.private_reply(c.comment_id, post.render_dm())
-    except MetaError as exc:
+    except Exception as exc:  # noqa: BLE001 - MetaError ou erro inesperado: sem isso a linha ficaria em "processing" e a pessoa nunca mais receberia
         st.record(False)
-        st.db.mark(c.comment_id, "error", str(exc))
-        log.error("falha na DM para %s: %s", st.db.tag(c.user_id), exc)
+        st.db.mark(c.comment_id, "error", f"{type(exc).__name__}: {exc}"[:300])
+        log.error("falha na DM para %s: %s", st.db.tag(c.user_id), type(exc).__name__)
         return
     st.record(True)
     st.db.mark(c.comment_id, "sent")
@@ -113,9 +125,9 @@ def handle_comment(c: Comment, st: State) -> None:
     log.info("DM enviada para %s (post %s, gate=%s)", st.db.tag(c.user_id), c.media_id, post.gate)
     try:
         st.meta.reply_to_comment(c.comment_id, post.public_reply)
-    except MetaError as exc:  # a DM já foi: só registra
-        st.db.mark(c.comment_id, "sent", f"resposta pública falhou: {exc}")
-        log.warning("resposta pública falhou para %s: %s", st.db.tag(c.user_id), exc)
+    except Exception as exc:  # noqa: BLE001 - a DM já foi: só registra
+        st.db.mark(c.comment_id, "sent", f"resposta pública falhou: {type(exc).__name__}")
+        log.warning("resposta pública falhou para %s: %s", st.db.tag(c.user_id), type(exc).__name__)
 
 
 def _send_long(user_id: str, text: str, st: "State") -> None:
@@ -210,17 +222,10 @@ def create_app(state: State | None = None) -> FastAPI:
     @app.post("/webhook")
     async def receive(request: Request, background: BackgroundTasks):
         st: State = app.state.bot
-        if int(request.headers.get("content-length") or 0) > MAX_BODY:
-            raise HTTPException(status_code=413, detail="corpo grande demais")
-        raw = await request.body()
-        if len(raw) > MAX_BODY:
-            raise HTTPException(status_code=413, detail="corpo grande demais")
-        if not valid_signature(raw, request.headers.get("X-Hub-Signature-256"), st.settings.app_secret):
-            raise HTTPException(status_code=403, detail="assinatura inválida")
+        body = await read_signed_json(request, st.settings.app_secret)
         if not st.settings.bot_enabled:  # interruptor de emergência
             log.warning("BOT_ENABLED=false: evento descartado")
             return Response(status_code=200)
-        body = await request.json()
         for comment in parse_comments(body):
             log.info("comentário de %s no post %s", st.db.tag(comment.user_id), comment.media_id)
             background.add_task(handle_comment, comment, st)

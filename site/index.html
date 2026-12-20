@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gatekeeper: comentou, só recebe quem segue</title>
+<meta name="description" content="Gatekeeper é um bot de comentário para DM do Instagram. A pessoa comenta uma palavra-chave, recebe uma DM com botão e o material só sai depois da checagem de follow. Projeto pessoal em Python e FastAPI.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="icon" type="image/svg+xml" href="assets/symbol.svg">
+<link rel="stylesheet" href="fonts/figtree/font.css">
+<link rel="stylesheet" href="css/style.css">
+<script>document.documentElement.classList.add('js');setTimeout(function(){if(!window.__gk)document.documentElement.classList.remove('js')},3000)</script>
+</head>
+<body>
+<a class="skip" href="#conteudo">Pular para o conteúdo</a>
+<div class="progress" aria-hidden="true"><i></i></div>
+
+<header class="top">
+  <a class="brand" href="#inicio" aria-label="Gatekeeper, início">
+    <svg viewBox="5.5 4 100 100" width="28" height="28" aria-hidden="true"><use href="#gk-ring"/><use href="#gk-cap"/><use href="#gk-eyes"/><use href="#gk-bar"/></svg>
+    <span>GATEKEEPER</span>
+  </a>
+  <nav aria-label="Seções">
+    <a href="#fluxo">Como funciona</a>
+    <a href="#construcao">Como foi feito</a>
+    <a href="#privacidade">Privacidade</a>
+    <a href="#whatsapp">WhatsApp</a>
+  </nav>
+  <a class="btn btn--small" href="demo/">Ver demonstração</a>
+</header>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <path id="gk-ring" fill="currentColor" fill-rule="evenodd" d="M14,54 a36,36 0 1 1 72,0 a36,36 0 1 1 -72,0 ZM21,54 a29,29 0 1 0 58,0 a29,29 0 1 0 -58,0 Z"/>
+    <path id="gk-cap" fill="currentColor" d="M15.14,45 A36,36 0 0 1 84.86,45 ZM17.25,40 H93.75 a4.25,4.25 0 0 1 4.25,4.25 V44.25 a4.25,4.25 0 0 1 -4.25,4.25 H17.25 a4.25,4.25 0 0 1 -4.25,-4.25 V44.25 a4.25,4.25 0 0 1 4.25,-4.25 Z"/>
+    <path id="gk-eyes" fill="currentColor" d="M33.5,60 A6,6.5 0 0 0 45.5,60 ZM54.5,60 A6,6.5 0 0 0 66.5,60 Z"/>
+    <rect id="gk-bar" fill="currentColor" x="27" y="72.5" width="46" height="7" rx="3.5"/>
+  </defs>
+</svg>
+
+<main id="conteudo">
+
+<!-- 1. Abertura -->
+<section class="hero" id="inicio" aria-labelledby="h-hero">
+  <div class="wrap hero__grid">
+    <h1 id="h-hero"><span class="line" data-enter style="--i:1">Comentou.</span> <span class="line" data-enter style="--i:2">Só recebe quem segue.</span></h1>
+    <div class="hero__copy">
+      <p class="lead" data-enter style="--i:3">O Gatekeeper é um bot para Instagram. Quem comenta a palavra-chave do post ganha uma DM com um botão, e o material só sai depois que o bot confere se a pessoa segue a conta.</p>
+      <div class="actions" data-enter style="--i:4">
+        <a class="btn" href="demo/">Ver demonstração</a>
+        <a class="btn btn--ghost" href="https://github.com/igor1209/gatekeeper" rel="noopener">Ver o código no GitHub</a>
+      </div>
+    </div>
+    <div class="hero__face" data-enter style="--i:2">
+      <button class="face" id="face" type="button" aria-pressed="false" aria-label="Levantar a cancela do guarda">
+        <svg viewBox="5.5 4 100 100" aria-hidden="true">
+          <use href="#gk-ring"/><use href="#gk-cap"/>
+          <use href="#gk-eyes" class="face__eyes"/>
+          <use href="#gk-bar" class="face__bar"/>
+        </svg>
+      </button>
+      <p class="face__hint" id="face-hint">Toque no guarda: ele levanta a cancela.</p>
+    </div>
+  </div>
+  <p class="scrollcue" aria-hidden="true"><span></span>Role</p>
+</section>
+
+<!-- 2. A ideia -->
+<section class="idea" id="ideia" aria-labelledby="h-ideia">
+  <div class="wrap">
+    <h2 id="h-ideia" class="sr">A ideia</h2>
+    <p class="statement" id="statement">Boné preto, uma sobrancelha erguida, ninguém passa sem ser conferido. O Gatekeeper põe esse guarda na porta do seu Instagram: o comentário vira uma conversa, e a conversa só termina em entrega para quem segue a conta.</p>
+    <p class="note" data-reveal>Tudo pela API oficial da Meta, com webhooks e Graph API. Sem scraping e sem login por senha. Projeto pessoal, sem vínculo com a Meta.</p>
+  </div>
+</section>
+
+<!-- 3. Como funciona (cena presa à rolagem) -->
+<section class="scene" id="fluxo" aria-labelledby="h-fluxo">
+  <div class="scene__pin">
+    <div class="wrap scene__grid">
+      <div class="scene__text">
+        <h2 id="h-fluxo">Do comentário à entrega em cinco passos</h2>
+        <ol class="steps" id="steps">
+          <li class="step is-active" data-step="1">
+            <h3>Comentário com palavra-chave</h3>
+            <p>A pessoa comenta a palavra do post. A busca ignora maiúsculas e acentos, e o bot responde o comentário.</p>
+          </li>
+          <li class="step" data-step="2">
+            <h3>DM com botão</h3>
+            <p>A primeira mensagem leva só um botão. Os links ainda não vão junto.</p>
+          </li>
+          <li class="step" data-step="3">
+            <h3>Checagem de follow</h3>
+            <p>Ao tocar, o bot pergunta à Meta se a pessoa segue a conta. Se não segue, pede o follow.</p>
+          </li>
+          <li class="step" data-step="4">
+            <h3>Entrega do material</h3>
+            <p>Seguindo, a pessoa recebe os links na própria conversa.</p>
+          </li>
+          <li class="step" data-step="5">
+            <h3>Uma DM por pessoa</h3>
+            <p>Um índice único (post, pessoa) no SQLite evita repetição, mesmo se o webhook chegar duas vezes.</p>
+          </li>
+        </ol>
+      </div>
+      <div class="scene__stage">
+        <div class="phone" role="img" aria-label="Conversa ilustrativa: comentário, DM com botão, checagem de follow, entrega e bloqueio de duplicidade">
+          <div class="phone__bar"><span class="dot"></span><b>sua_conta</b><i>ilustrativo</i></div>
+          <div class="chat" id="chat" aria-hidden="true">
+            <div class="msg msg--post" data-s="1"><small>Comentário no post</small><b>@maria.exemplo</b> guia<em>Resposta pública: Te mandei na DM</em></div>
+            <div class="msg msg--bot" data-s="2">Oi! Toque no botão para receber o material.<span class="btn-fake">Clica aqui</span></div>
+            <div class="msg msg--me" data-s="3">Clica aqui</div>
+            <div class="msg msg--bot" data-s="3">Ainda não vi você seguindo @sua_conta.<span class="btn-fake">Já estou seguindo</span><span class="btn-fake btn-fake--alt">Seguir @sua_conta</span></div>
+            <div class="msg msg--me" data-s="4">Já estou seguindo</div>
+            <div class="msg msg--bot" data-s="4">Tá na mão! Aqui está o material.<span class="link">Guia: example.com/guia</span></div>
+            <div class="msg msg--note" data-s="5">Segundo comentário da mesma pessoa no mesmo post: ignorado. Uma DM por pessoa.</div>
+          </div>
+        </div>
+        <p class="caption">Conversa ilustrativa, com perfis e links fictícios.</p>
+      </div>
+    </div>
+    <div class="scene__meter" aria-hidden="true"><i></i></div>
+  </div>
+</section>
+
+<!-- 4. Palavra-chave -->
+<section class="sec" id="palavra" aria-labelledby="h-palavra">
+  <div class="wrap split">
+    <div data-reveal>
+      <h2 id="h-palavra">A palavra-chave ignora acentos e caixa</h2>
+      <p class="lead">O bot normaliza o texto do comentário e da palavra-chave antes de comparar: tira acentos e ignora maiúsculas. Escreva um comentário e veja se ele abriria a porta do post com a palavra <b>guia</b>.</p>
+    </div>
+    <div class="panel" data-reveal style="--d:1">
+      <label for="kw-in">Comentário de teste</label>
+      <input id="kw-in" type="text" value="Quero o GUÍA, por favor!" autocomplete="off" spellcheck="false" maxlength="120">
+      <div class="chips" role="group" aria-label="Exemplos">
+        <button type="button" class="chip" data-v="guia">guia</button>
+        <button type="button" class="chip" data-v="GUÍA!!!">GUÍA!!!</button>
+        <button type="button" class="chip" data-v="quero o material">quero o material</button>
+        <button type="button" class="chip" data-v="Guias de estudo">Guias de estudo</button>
+      </div>
+      <dl class="kv">
+        <dt>Texto normalizado</dt><dd id="kw-norm">quero o guia, por favor!</dd>
+        <dt>Resultado</dt><dd id="kw-out" class="verdict" role="status" aria-live="polite"></dd>
+      </dl>
+      <p class="fine">A busca é por trecho, como no código: "Guias de estudo" também contém "guia".</p>
+    </div>
+  </div>
+</section>
+
+<!-- 5. Follow -->
+<section class="sec sec--alt" id="follow" aria-labelledby="h-follow">
+  <div class="wrap split split--rev">
+    <div class="panel panel--dm" data-reveal>
+      <div class="seg" role="group" aria-label="Situação da pessoa">
+        <button type="button" class="seg__b" aria-pressed="true" data-f="no">Não segue</button>
+        <button type="button" class="seg__b" aria-pressed="false" data-f="yes">Segue</button>
+      </div>
+      <div class="dm" id="dm" aria-live="polite">
+        <div class="dm__in" id="dm-no">
+          <p class="dm__who">Gatekeeper</p>
+          <p class="bubble">Ainda não vi você seguindo @sua_conta.</p>
+          <p class="btn-fake">Já estou seguindo</p>
+          <p class="btn-fake btn-fake--alt">Seguir @sua_conta</p>
+          <p class="dm__after">A pessoa pode tentar de novo quantas vezes quiser. O material não sai.</p>
+        </div>
+        <div class="dm__in" id="dm-yes" hidden>
+          <p class="dm__who">Gatekeeper</p>
+          <p class="bubble">Tá na mão! Aqui está o material.</p>
+          <p class="bubble bubble--link">Guia: example.com/guia<br>Checklist: example.com/checklist</p>
+          <p class="dm__after">Os links só aparecem aqui. O texto de cada passo é configurável por post.</p>
+        </div>
+      </div>
+      <p class="caption">Tela ilustrativa, com perfis e links fictícios.</p>
+    </div>
+    <div data-reveal style="--d:1">
+      <h2 id="h-follow">A trava de seguidores é a porta de verdade</h2>
+      <p class="lead">Antes de liberar, o bot consulta o campo <code>is_user_follow_business</code> da API. Se a checagem falhar, ele trata como "não segue" e não entrega. A trava pode ser desligada por post.</p>
+      <p class="lead">Escolha ao lado o que a pessoa vê em cada caso.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 6. Como foi feito -->
+<section class="sec" id="construcao" aria-labelledby="h-build">
+  <div class="wrap">
+    <div class="head" data-reveal>
+      <h2 id="h-build">Como foi feito</h2>
+      <p class="lead">Um serviço pequeno, que responde 200 rápido ao webhook e processa o resto em segundo plano.</p>
+    </div>
+    <ul class="stack">
+      <li data-reveal style="--d:0"><b>Python 3.12 e FastAPI</b><span>Recebe os webhooks de comentários e de postbacks e valida cada um.</span></li>
+      <li data-reveal style="--d:1"><b>SQLite</b><span>Reserva uma vez por pessoa e por post e guarda o log de cada tentativa.</span></li>
+      <li data-reveal style="--d:2"><b>API oficial da Meta</b><span>Webhooks e Graph API para responder, enviar DM e checar o follow.</span></li>
+      <li data-reveal style="--d:3"><b>Docker e Fly.io</b><span>Contêiner sem root, uma máquina pequena e um volume para o banco. Também roda em VM com Caddy.</span></li>
+      <li data-reveal style="--d:4"><b>Config por post em YAML</b><span>Palavra-chave, textos e links por post. A regra <code>"*"</code> cobre posts novos sem redeploy.</span></li>
+      <li data-reveal style="--d:5"><b>pytest, ruff, bandit, pip-audit, gitleaks</b><span>Rodam no CI a cada push.</span></li>
+    </ul>
+  </div>
+</section>
+
+<!-- 7. Privacidade e segurança -->
+<section class="sec sec--alt" id="privacidade" aria-labelledby="h-priv">
+  <div class="wrap">
+    <div class="head" data-reveal>
+      <h2 id="h-priv">Guarda só o necessário, e por pouco tempo</h2>
+      <p class="lead">O banco não tem @ nem texto de comentário. Guarda um identificador irreversível da pessoa, o post, o comentário e o status do envio.</p>
+    </div>
+    <div class="split split--top">
+      <div class="panel" data-reveal>
+        <h3>Do ID ao hash</h3>
+        <label for="h-in">ID fictício de uma pessoa</label>
+        <input id="h-in" type="text" inputmode="numeric" value="17841400000000001" autocomplete="off" spellcheck="false" maxlength="32">
+        <dl class="kv">
+          <dt>O que vai para o banco</dt><dd id="h-out" class="mono" role="status" aria-live="polite">calculando…</dd>
+        </dl>
+        <p class="fine">HMAC-SHA256 calculado agora no seu navegador, com uma chave aleatória que só existe nesta página. No servidor real a chave fica em variável de ambiente. Exemplo ilustrativo.</p>
+      </div>
+      <div class="panel" data-reveal style="--d:1">
+        <h3>Retenção de 90 dias</h3>
+        <label for="ret">Dias desde o registro: <output id="ret-v">30</output></label>
+        <input id="ret" type="range" min="0" max="120" value="30">
+        <div class="ret" aria-hidden="true"><i id="ret-bar"></i><span></span></div>
+        <p class="verdict" id="ret-out" role="status" aria-live="polite"></p>
+        <p class="fine">Depois de 90 dias o registro é apagado automaticamente.</p>
+      </div>
+    </div>
+    <ul class="shield" data-reveal>
+      <li><b>Assinatura do webhook</b><span><code>X-Hub-Signature-256</code> obrigatória, corpo limitado a 256 KB.</span></li>
+      <li><b>appsecret_proof</b><span>Toda chamada à Graph API leva o HMAC do token, então um token vazado não funciona sozinho.</span></li>
+      <li><b>Logs sem dados pessoais</b><span>Só um código curto derivado do hash, nunca o @ nem o ID real.</span></li>
+      <li><b>Freios de abuso</b><span>Teto de DMs por hora, pausa após 5 falhas seguidas e interruptor <code>BOT_ENABLED=false</code>.</span></li>
+      <li><b>Links controlados</b><span>Só https e só domínios listados em <code>allowed_domains</code>.</span></li>
+    </ul>
+  </div>
+</section>
+
+<!-- 8. Limites -->
+<section class="sec" id="limites" aria-labelledby="h-lim">
+  <div class="wrap split split--top">
+    <div data-reveal>
+      <h2 id="h-lim">O que a plataforma não deixa</h2>
+      <p class="lead">Limites da Meta que o projeto respeita e que aparecem no README.</p>
+    </div>
+    <ul class="limits" data-reveal style="--d:1">
+      <li>Uma mensagem privada por comentário, em até 7 dias.</li>
+      <li>Texto de até 1000 bytes por mensagem. O bot divide por parágrafo.</li>
+      <li>Botões não aparecem no Instagram na web, só no celular.</li>
+      <li>Comentários em posts de contas privadas não geram webhook.</li>
+      <li>Fora da API não há atalho: sem scraping, sem login por senha.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 9. WhatsApp -->
+<section class="sec sec--alt" id="whatsapp" aria-labelledby="h-wa">
+  <div class="wrap split split--top">
+    <div data-reveal>
+      <h2 id="h-wa">WhatsApp com agente, em desenvolvimento</h2>
+      <p class="lead">A próxima etapa é um agente de atendimento que marca horários pelo WhatsApp, usando a API de Managed Agents da Anthropic. O código existe e é testado com um cliente falso.</p>
+    </div>
+    <div class="panel panel--plain" data-reveal style="--d:1">
+      <h3>Estado hoje</h3>
+      <ul class="limits">
+        <li>Ainda não rodou contra a API real, nem atende clientes.</li>
+        <li>A agenda real não existe: só há uma agenda em memória para testes e demonstração.</li>
+        <li>Antes de atender alguém, o teste de injeção de prompt precisa rodar e passar.</li>
+        <li>A primeira resposta avisa que o atendimento é automático.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 10. Repositório -->
+<section class="close" id="repo" aria-labelledby="h-repo">
+  <div class="wrap">
+    <h2 id="h-repo" data-reveal>Veja funcionando, depois leia o código</h2>
+    <p class="lead" data-reveal style="--d:1">A demonstração usa só dados fictícios. O repositório tem o README, o modelo de ameaças e a política de privacidade. Licença MIT.</p>
+    <div class="actions" data-reveal style="--d:2">
+      <a class="btn" href="demo/">Ver demonstração</a>
+      <a class="btn btn--ghost" href="https://github.com/igor1209/gatekeeper" rel="noopener">Repositório no GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot__in">
+    <span class="brand brand--static"><svg viewBox="5.5 4 100 100" width="22" height="22" aria-hidden="true"><use href="#gk-ring"/><use href="#gk-cap"/><use href="#gk-eyes"/><use href="#gk-bar"/></svg><span>GATEKEEPER</span></span>
+    <p>Projeto pessoal de Igor (@igorswrv), sem vínculo com a Meta. Todos os perfis, links e dados nesta página são fictícios e ilustrativos. A página não usa cookies nem rastreadores.</p>
+    <p class="fine">Fonte Figtree, licença OFL (em fonts/figtree/OFL.txt).</p>
+  </div>
+</footer>
+
+<script src="js/main.js" defer></script>
+</body>
+</html>

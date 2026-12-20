@@ -30,6 +30,25 @@ Tudo pela API oficial da Meta: webhooks e Graph API. Sem scraping, sem login por
 
 > Projeto pessoal, sem vínculo com a Meta. Use dentro das [políticas da Meta](https://developers.facebook.com/docs/messenger-platform/policy/).
 
+## O que é e por que existe
+
+Quem cria conteúdo costuma pedir "comenta GUIA que eu te mando". Fazer isso na mão não escala, e as ferramentas prontas cobram mensalidade, pedem a senha da conta ou usam automação fora das regras. Este projeto é a versão enxuta e auditável: um servidor pequeno, código aberto, só API oficial, guardando o mínimo de dados.
+
+Também serve como estudo de engenharia: webhooks assinados, idempotência, limites de envio, privacidade por padrão e um agente de IA com rédea curta.
+
+## Estado atual
+
+| Parte | Estado |
+|---|---|
+| Comentário -> DM com botão -> checagem de follow -> entrega (Instagram) | Implementado e testado. É o que o projeto faz hoje |
+| Privacidade e proteções (HMAC dos IDs, retenção de 90 dias, teto de envio, freio, CI de segurança) | Implementado |
+| Canal de WhatsApp com resposta fixa de teste (M1) | Implementado; só responde "modo de teste" |
+| Agente de WhatsApp no Managed Agents da Anthropic (M2) | **Em desenvolvimento.** Testado só com cliente falso: nunca rodou contra a API real |
+| Agenda do Google (M3) | **Não existe.** Só há agenda em memória, para teste e demonstração |
+| Resumo da noite para o dono | **Não existe**, só está no desenho |
+
+Detalhes do agente em [docs/whatsapp-agent-design.md](docs/whatsapp-agent-design.md). Revisão de textos e de experiência em [docs/ux-review.md](docs/ux-review.md).
+
 ## Como funciona
 
 ```mermaid
@@ -38,23 +57,25 @@ flowchart TD
     B --> C{"A palavra-chave<br/>bate com o post?"}
     C -- não --> X["Ignora"]
     C -- sim --> D["Reserva no SQLite<br/>1 por pessoa por post"]
-    D --> E["Responde o comentário<br/>+ DM com botão"]
+    D --> E["DM com botão<br/>+ resposta pública"]
     E --> F["Pessoa toca no botão<br/>webhook de postback"]
     F --> G{"Segue a conta?"}
-    G -- não --> H["Pede o follow<br/>'Já estou seguindo' / 'Seguir'"]
+    G -- não --> H["Pede o follow<br/>'Já segui' / 'Seguir'"]
     H --> F
     G -- sim --> I["Entrega o material"]
 ```
 
-Na prática, para um post com a palavra `guia`:
+O mesmo fluxo em texto, para um post com a palavra `guia`:
 
 ```
-Comentário    guia
-Resposta      Te mandei na DM ✅
-DM            [ ➡️ CLICA AQUI ⬅️ ]
-              (não segue)  -> [ ➡️ Já estou seguindo ]  [ ➡️ Seguir @sua_conta ]
-              (segue)      -> Tá na mão! Aqui está o material ⬇️
-                              Guia: https://example.com/guia
+Pessoa       comenta "guia"
+Gatekeeper   1. confere assinatura, post e palavra-chave
+             2. reserva (post, pessoa) no banco: segundo comentário não gera segunda DM
+             3. manda DM com um botão e responde o comentário
+Pessoa       toca no botão
+Gatekeeper   4. pergunta à Meta se ela segue a conta
+             5a. não segue: manda "Já segui" e "Seguir @conta" (volta ao passo 4)
+             5b. segue: entrega os links e marca como entregue
 ```
 
 Os textos de cada passo são configuráveis por post.
@@ -68,7 +89,25 @@ Os textos de cada passo são configuráveis por post.
 - **Posts novos sem redeploy.** A regra `"*"` vale para qualquer post publicado depois de uma data de corte. Se a data do post não puder ser lida, o comentário é ignorado.
 - **Mensagens longas.** Divide por parágrafo para respeitar o limite de 1000 bytes por texto.
 - **Segurança.** Valida `X-Hub-Signature-256` (HMAC-SHA256 com o App Secret), responde 200 rápido e processa em segundo plano. Segredos só em variáveis de ambiente.
-- **Logs.** Quem comentou, se enviou e o erro de cada tentativa, na tabela `events`.
+- **Logs sem dados pessoais.** O banco registra o status de cada tentativa; os IDs aparecem só como HMAC.
+
+## Decisões de arquitetura
+
+- **FastAPI com tarefas em segundo plano.** A Meta reenvia o webhook se a resposta demorar, então o servidor devolve 200 e processa depois.
+- **SQLite em um volume.** Uma máquina, poucos escritores, nenhum serviço extra para manter. O custo: sem alta disponibilidade e sem backup próprio (ver limites).
+- **Idempotência no banco.** A garantia de "uma DM por pessoa por post" vem de um índice único, não de lógica em memória.
+- **Config em YAML, sem painel.** Poucos posts, mudança rara; versionar o exemplo e manter o real fora do Git é mais simples do que uma interface.
+- **Agente de WhatsApp com poder mínimo.** O modelo só chama 4 ferramentas fixas; quem confirma uma reserva é o código, a partir da resposta da agenda, nunca o texto do modelo.
+
+## Decisões de segurança e privacidade
+
+- **Webhook:** assinatura `X-Hub-Signature-256` obrigatória, corpo limitado a 256 KB e o app não inicia sem `APP_SECRET`, `VERIFY_TOKEN`, `IG_ID` e `IG_ACCESS_TOKEN`.
+- **Graph API:** toda chamada leva `appsecret_proof` (HMAC-SHA256 do token com o App Secret), então um token vazado não funciona sozinho.
+- **Abuso:** teto de DMs por hora (`MAX_SENDS_PER_HOUR`), freio automático após 5 falhas seguidas da Meta e interruptor de emergência (`BOT_ENABLED=false`).
+- **Links:** só `https` e só domínios listados em `allowed_domains` no `posts.yaml`. Campanhas podem ter `active_until`.
+- **Container:** roda sem root, imagem base fixada por digest e dependências instaladas com hash (`--require-hashes`).
+- **CI:** pytest, ruff, bandit, pip-audit e gitleaks a cada push.
+- **Dados:** o banco guarda um HMAC do ID da pessoa, não o @ nem o texto do comentário, e apaga registros com mais de 90 dias. Ver [PRIVACY.md](PRIVACY.md) e [SECURITY.md](SECURITY.md).
 
 ## Começando
 
@@ -156,9 +195,29 @@ fly deploy --ha=false
 - Botões (button template) não aparecem na versão web do Instagram, só no celular.
 - Comentários em posts de contas privadas não geram webhook.
 
+## Limites conhecidos do projeto
+
+- O teto de envios e o freio ficam em memória e zeram ao reiniciar.
+- Quem comenta enquanto o bot está pausado (interruptor, teto ou freio) não entra em fila e não recebe nada.
+- Botão tocado de novo, comentário repetido e falha na entrega não geram mensagem para a pessoa, só log. Veja [docs/ux-review.md](docs/ux-review.md).
+- Falha ao consultar o follow na Meta é tratada como "não segue".
+- Uma única máquina e um único SQLite; o backup depende dos snapshots do volume.
+- No WhatsApp, só mensagens de texto são lidas, e o agente ainda não tem aviso ao dono nem pausa para atendimento humano.
+- Texto da resposta pública é um só por post (não há variação).
+
+## Roadmap
+
+1. Rodar `scripts/eval_injection.py` contra o agente real e corrigir o que falhar. Sem isso, o agente não atende cliente.
+2. Agenda real do Google (hoje só em memória).
+3. Aviso ao dono e pausa do agente quando alguém pede atendimento humano.
+4. Responder o que hoje fica em silêncio no Instagram (botão repetido, campanha encerrada, falha de entrega) e tratar áudio no WhatsApp.
+5. Variações da resposta pública e persistir o teto de envios no SQLite.
+
+Nada disso está pronto: a lista é intenção, não promessa de data.
+
 ## Privacidade
 
-O banco guarda o @ e o ID de quem comentou, para evitar envio duplicado. Não versione o `data/`, o `.env`, o `posts.yaml` nem o `fly.toml`: todos estão no `.gitignore`.
+Política completa em [PRIVACY.md](PRIVACY.md). Não versione o `data/`, o `.env`, o `posts.yaml` nem o `fly.toml`: todos estão no `.gitignore`.
 
 ## Licença
 
@@ -172,12 +231,3 @@ O banco guarda o @ e o ID de quem comentou, para evitar envio duplicado. Não ve
     <img src="assets/wordmark.png" width="320" alt="Gatekeeper">
   </picture>
 </p>
-
-## Segurança
-
-- **Webhook:** assinatura `X-Hub-Signature-256` obrigatória, corpo limitado a 256 KB e o app não inicia sem `APP_SECRET`, `VERIFY_TOKEN`, `IG_ID` e `IG_ACCESS_TOKEN`.
-- **Graph API:** toda chamada leva `appsecret_proof` (HMAC-SHA256 do token com o App Secret), então um token vazado não funciona sozinho.
-- **Abuso:** teto de DMs por hora (`MAX_SENDS_PER_HOUR`), freio automático após 5 falhas seguidas da Meta e interruptor de emergência (`BOT_ENABLED=false`).
-- **Links:** só `https` e só domínios listados em `allowed_domains` no `posts.yaml`. Campanhas podem ter `active_until`.
-- **Container:** roda sem root, imagem base fixada por digest e dependências instaladas com hash (`--require-hashes`).
-- **CI:** pytest, ruff, bandit, pip-audit e gitleaks a cada push.
