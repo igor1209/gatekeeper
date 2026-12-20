@@ -1,0 +1,2 @@
+# falso positivo: PII_HASH_KEY vazio em .env.example (sem valor real)
+d7930224095e362914cb785b6f5c431fc54e776a:.env.example:generic-api-key:14

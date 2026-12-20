@@ -34,7 +34,7 @@ class Database:
     def __init__(self, path: str, pii_key: str = "", retention_days: int = 90):
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._lock = threading.Lock()
-        self._key, self._days, self._last_purge = pii_key.encode(), retention_days, 0.0
+        self._key, self._days, self._last_purge = pii_key.encode(), retention_days, float("-inf")
         with self._lock:
             self._conn.executescript(SCHEMA)
             cols = [r[1] for r in self._conn.execute("PRAGMA table_info(events)")]

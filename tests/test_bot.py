@@ -351,7 +351,7 @@ def test_retention_purges_old_rows():
     st = make_state()
     st.db.claim("old", "M1", "uOld")
     st.db._conn.execute("UPDATE events SET created_at='2020-01-01T00:00:00+00:00'")
-    st.db._last_purge = 0.0
+    st.db._last_purge = float("-inf")
     st.db.claim("new", "M1", "uNew")
     assert st.db.status_of("old") is None and st.db.status_of("new") == "processing"
 
