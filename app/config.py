@@ -21,12 +21,23 @@ class Settings:
     whatsapp_token: str = ""  # canal WhatsApp: só liga se os três WHATSAPP_* existirem
     whatsapp_phone_id: str = ""
     whatsapp_verify_token: str = ""
+    anthropic_api_key: str = ""  # agente de WhatsApp (M2): só liga com chave + IDs do agente e do ambiente
+    agent_id: str = ""
+    agent_environment_id: str = ""
+    agent_model_budget_cents: int = 50  # teto de gasto por sessão, em centavos de dólar
+    agent_max_msgs_per_day: int = 30  # mensagens por contato por dia
+    agent_demo_calendar: bool = False  # AGENT_DEMO_CALENDAR=true: agenda em memória, só demonstração
+    agent_session_days: int = 7  # sessões inativas há mais que isso são apagadas na Anthropic
     pii_key: str = ""  # chave do HMAC dos IDs guardados no banco
     retention_days: int = 90  # registros mais antigos são apagados
 
     @property
     def whatsapp_enabled(self) -> bool:
         return bool(self.whatsapp_token and self.whatsapp_phone_id and self.whatsapp_verify_token)
+
+    @property
+    def agent_enabled(self) -> bool:
+        return bool(self.whatsapp_enabled and self.anthropic_api_key and self.agent_id and self.agent_environment_id)
 
     @property
     def graph_base(self) -> str:
@@ -50,6 +61,13 @@ def load_settings() -> Settings:
         whatsapp_token=env("WHATSAPP_TOKEN", ""),
         whatsapp_phone_id=env("WHATSAPP_PHONE_ID", ""),
         whatsapp_verify_token=env("WHATSAPP_VERIFY_TOKEN", ""),
+        anthropic_api_key=env("ANTHROPIC_API_KEY", ""),
+        agent_id=env("AGENT_ID", ""),
+        agent_environment_id=env("AGENT_ENVIRONMENT_ID", ""),
+        agent_model_budget_cents=int(env("AGENT_BUDGET_CENTS", "50")),
+        agent_max_msgs_per_day=int(env("AGENT_MAX_MSGS_PER_DAY", "30")),
+        agent_demo_calendar=env("AGENT_DEMO_CALENDAR", "false").lower() == "true",
+        agent_session_days=int(env("AGENT_SESSION_DAYS", "7")),
         pii_key=env("PII_HASH_KEY", ""),
         retention_days=int(env("RETENTION_DAYS", "90")),
     )

@@ -32,6 +32,8 @@ class State:
     def __init__(self, settings: Settings, db: Database, meta: MetaClient, posts: dict[str, PostConfig]):
         self.settings, self.db, self.meta, self.posts = settings, db, meta, posts
         self._ts_cache: dict = {}
+        self.agent = None  # cliente da Anthropic (agente de WhatsApp, M2); só com ANTHROPIC_API_KEY + AGENT_ID + ambiente
+        self.calendar = None
         self.wa = None  # cliente do WhatsApp; só existe se as variáveis WHATSAPP_* estiverem definidas
         self._sent: deque = deque()  # instantes dos envios na última hora
         self._fails = 0  # falhas seguidas da Meta
@@ -174,6 +176,15 @@ def build_state(settings: Settings) -> State:
     st = State(settings, Database(settings.db_path, settings.pii_key, settings.retention_days), MetaClient(settings), load_posts(settings.posts_file))
     if settings.whatsapp_enabled:
         st.wa = WhatsAppClient(settings)
+    if settings.agent_enabled:
+        if not settings.agent_demo_calendar:  # sem agenda real, o agente "confirmaria" reservas que não existem
+            raise RuntimeError("agente ligado sem agenda real: a agenda do Google chega na M3; "
+                               "use AGENT_DEMO_CALENDAR=true apenas em demonstração")
+        import anthropic  # só quando o agente está ligado
+
+        from .agent.calendar import InMemoryCalendar
+        st.agent = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        st.calendar = InMemoryCalendar()
     return st
 
 
@@ -220,6 +231,9 @@ def create_app(state: State | None = None) -> FastAPI:
 
     if app.state.bot.settings.whatsapp_enabled:
         add_whatsapp_routes(app, app.state.bot)
+        if app.state.bot.agent is not None:
+            from .agent.service import start_cleanup_thread
+            start_cleanup_thread(app.state.bot)
     return app
 
 

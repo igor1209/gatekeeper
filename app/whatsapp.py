@@ -60,14 +60,22 @@ def handle_inbound(m: Inbound, st) -> None:
     if not st.can_send():
         log.warning("whatsapp: envio bloqueado (teto por hora ou freio ativo) para %s", tag)
         return
+    reply = TEST_REPLY  # M1: resposta fixa; o texto do cliente não é repetido
+    if st.agent is not None:  # M2: agente do Managed Agents
+        from .agent.service import FALLBACK, respond
+        try:
+            reply = respond(st, m.wa_id, m.text)
+        except Exception as exc:  # noqa: BLE001 - nunca deixa o cliente sem resposta nem vaza texto no log
+            log.error("whatsapp: agente falhou para %s (%s)", tag, type(exc).__name__)
+            reply = FALLBACK
     try:
-        st.wa.send_text(m.wa_id, TEST_REPLY)  # M1: resposta fixa; o texto do cliente não é repetido
+        st.wa.send_text(m.wa_id, reply)
     except MetaError as exc:
         st.record(False)
         log.error("whatsapp: falha ao responder %s: %s", tag, exc)
         return
     st.record(True)
-    log.info("whatsapp: resposta de teste enviada para %s", tag)
+    log.info("whatsapp: resposta enviada para %s", tag)
 
 
 def add_whatsapp_routes(app: FastAPI, st) -> None:

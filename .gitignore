@@ -11,3 +11,6 @@ __pycache__/
 
 # fontes do logotipo, fora do repositório
 branding/
+
+# claude-lock.json guarda IDs da sua conta; fica fora do repositório público
+claude-lock.json

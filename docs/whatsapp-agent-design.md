@@ -1,6 +1,6 @@
 # Desenho: agente de WhatsApp (Fase 3) com Managed Agents
 
-Status: M1 implementado e testado localmente (webhook, assinatura, dedupe, resposta fixa); ainda não está no ar. M2 em diante depende dos pré-requisitos. Escrito em 20/12/2026. Decisão tomada: o laço do agente roda no **Managed Agents** da Anthropic.
+Status: M1 no ar (resposta fixa). M2 implementado e testado com cliente falso (agente, ferramentas, orquestrador, sessões, limpeza), ainda sem nenhuma chamada real à Anthropic. M2 em diante depende dos pré-requisitos. Escrito em 20/12/2026. Decisão tomada: o laço do agente roda no **Managed Agents** da Anthropic.
 
 ## Objetivo
 
@@ -70,7 +70,7 @@ Aqui o cliente é o adversário em potencial (injeção direta). Camadas, da mai
 ## Custos
 
 - Tokens do modelo, mais **tempo de execução da sessão** (preço de lista de US$ 0,08 por hora, segundo a documentação), mais as tarifas do WhatsApp.
-- Não sei se uma sessão parada (`idle`) conta como tempo de execução. Medir na etapa M2 com `session.usage` antes de estimar o custo mensal.
+- A documentação diz que o tempo de execução corre enquanto a sessão está `running` e que uma chamada à espera de resposta não gera tempo quando nada mais roda; não encontrei afirmação explícita sobre sessão `idle`. Medir na etapa M2 com `session.usage` antes de estimar o custo mensal.
 - A cobrança do WhatsApp mudou em 2026 e as fontes divergem sobre mensagens de serviço dentro da janela; confirmar na página oficial de preços.
 
 ## Regras do WhatsApp
@@ -83,7 +83,7 @@ Aqui o cliente é o adversário em potencial (injeção direta). Camadas, da mai
 
 1. **Pré-requisitos (você):** conta WhatsApp Business com número de teste, conta de serviço do Google Agenda, informações e horários do negócio, e credenciais da API da Anthropic.
 2. **M1 (feito, falta testar com o número real):** `app/whatsapp.py` com verificação do webhook, assinatura, limite de corpo, dedupe por `wamid`, interruptor, teto de envios e resposta fixa de teste que não repete o texto do cliente. O canal só liga se `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` e `WHATSAPP_VERIFY_TOKEN` existirem; sem eles as rotas nem são registradas. Telefone nunca vai para log nem banco; logs usam um código curto.
-3. **M2:** agente e ambiente com `ant apply`, ferramenta só de consulta, medição de latência da primeira mensagem e de custo por sessão, e avaliação de injeção.
+3. **M2 (código pronto, falta rodar contra a API real):** `agents/atendimento/agent.md` e `environments/atendimento.yaml` para `ant apply`; `app/agent/` com agenda abstrata, ferramentas validadas, guarda de saída, orquestrador de stream (reconecta, nega `ask`, interrompe no timeout) e serviço por contato (sessão com orçamento, aviso de automação, *parar*, teto diário, limpeza de sessões a cada hora). Falta: aplicar o agente, medir latência e custo, e rodar `scripts/eval_injection.py`. A agenda é em memória; o app recusa iniciar o agente sem `AGENT_DEMO_CALENDAR=true`.
 4. **M3:** reserva e cancelamento com a confirmação montada pelo código.
 5. **M4:** orçamentos, job de apagar sessões, resumo noturno para o dono, atualização de `PRIVACY.md` e `SECURITY.md`.
 6. **M5:** número real, piloto com poucos contatos, depois liberar.

@@ -13,3 +13,13 @@ Este projeto (Gatekeeper) responde por DM a quem comenta uma palavra-chave em um
 **Mensagens automáticas:** as DMs enviadas por este projeto são automáticas, em resposta ao comentário da própria pessoa.
 
 **Dúvidas ou pedido de exclusão:** fale com o responsável pela conta pelo perfil do Instagram dela.
+
+## Atendimento por WhatsApp (opcional, ainda não em produção)
+
+Quando o canal de WhatsApp com agente estiver ligado:
+
+- **O que é usado:** o número de quem escreve e o texto das mensagens, para responder e marcar horários.
+- **Onde fica:** neste servidor guardamos só um identificador irreversível (HMAC) do número e o ID da sessão. O texto da conversa fica **na Anthropic (API Managed Agents), na sessão do contato, até ser apagado**. Sessões sem uso há 7 dias são apagadas automaticamente (`AGENT_SESSION_DAYS`); quem escrever *parar* tem a conversa apagada na hora.
+- **Aviso:** a primeira resposta diz que o atendimento é automático e como falar com uma pessoa.
+- **Limites:** o serviço de agentes não oferece retenção zero; para uso com clientes de verdade, isso precisa constar em contrato.
+- **Compartilhamento:** os textos vão à Anthropic e à Meta (WhatsApp) para o serviço funcionar; não são vendidos.

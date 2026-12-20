@@ -20,6 +20,17 @@ CREATE TABLE IF NOT EXISTS events (
     updated_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_media_user ON events (media_id, user_id);
+CREATE TABLE IF NOT EXISTS wa_sessions (
+    contact TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    last_active TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wa_usage (
+    contact TEXT NOT NULL,
+    day TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY (contact, day)
+);
 CREATE TABLE IF NOT EXISTS wa_messages (
     wamid TEXT PRIMARY KEY,
     created_at TEXT NOT NULL
@@ -68,6 +79,7 @@ class Database:
         cutoff = (datetime.now(UTC) - timedelta(days=self._days)).isoformat(timespec="seconds")
         self._conn.execute("DELETE FROM events WHERE created_at < ?", (cutoff,))
         self._conn.execute("DELETE FROM wa_messages WHERE created_at < ?", (cutoff,))
+        self._conn.execute("DELETE FROM wa_usage WHERE day < ?", (cutoff[:10],))
 
     def claim(self, comment_id, media_id, user_id) -> bool:
         """Reserva o envio. False se essa pessoa já recebeu (ou está recebendo) neste post."""
@@ -99,6 +111,41 @@ class Database:
                     return False
                 return True
             return False
+
+    def contact(self, wa_id: str) -> str:
+        """Chave do contato no banco: só o HMAC do telefone, nunca o número."""
+        return self._hash(wa_id)
+
+    def get_session(self, contact: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT session_id FROM wa_sessions WHERE contact=?", (contact,)).fetchone()
+        return row[0] if row else None
+
+    def set_session(self, contact: str, session_id: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR REPLACE INTO wa_sessions (contact, session_id, last_active) VALUES (?, ?, ?)",
+                               (contact, session_id, _now()))
+
+    def touch_session(self, contact: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE wa_sessions SET last_active=? WHERE contact=?", (_now(), contact))
+
+    def drop_session(self, contact: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM wa_sessions WHERE contact=?", (contact,))
+
+    def stale_sessions(self, days: int) -> list[tuple[str, str]]:
+        cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
+        with self._lock:
+            return self._conn.execute("SELECT contact, session_id FROM wa_sessions WHERE last_active < ?", (cutoff,)).fetchall()
+
+    def bump_usage(self, contact: str) -> int:
+        """Conta mensagens do contato no dia (UTC) e devolve o total, para o teto diário."""
+        day = datetime.now(UTC).date().isoformat()
+        with self._lock, self._conn:
+            self._conn.execute("INSERT INTO wa_usage (contact, day, n) VALUES (?, ?, 1) "
+                               "ON CONFLICT(contact, day) DO UPDATE SET n = n + 1", (contact, day))
+            return self._conn.execute("SELECT n FROM wa_usage WHERE contact=? AND day=?", (contact, day)).fetchone()[0]
 
     def claim_wamid(self, wamid: str) -> bool:
         """True na primeira vez que vê esta mensagem do WhatsApp; a Meta reenvia webhooks, então o resto é duplicata."""

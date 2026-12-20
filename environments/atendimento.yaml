@@ -1,0 +1,5 @@
+name: atendimento-env
+config:
+  type: cloud
+  networking:
+    type: limited  # sem allowed_hosts: o contêiner não alcança a internet
