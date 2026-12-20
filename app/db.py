@@ -1,7 +1,10 @@
 """SQLite: dedupe (1 DM por pessoa por post) e log de cada comentário."""
+import hashlib
+import hmac
 import sqlite3
 import threading
-from datetime import UTC, datetime
+import time
+from datetime import UTC, datetime, timedelta
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -25,19 +28,47 @@ def _now() -> str:
 
 
 class Database:
-    def __init__(self, path: str):
+    """Minimização de dados (LGPD): guarda só o HMAC do ID da pessoa (sem @ nem texto do comentário)
+    e apaga registros com mais de `retention_days` dias."""
+
+    def __init__(self, path: str, pii_key: str = "", retention_days: int = 90):
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._lock = threading.Lock()
+        self._key, self._days, self._last_purge = pii_key.encode(), retention_days, 0.0
         with self._lock:
             self._conn.executescript(SCHEMA)
             cols = [r[1] for r in self._conn.execute("PRAGMA table_info(events)")]
             if "stage" not in cols:  # migração simples
                 self._conn.execute("ALTER TABLE events ADD COLUMN stage TEXT")
+            self._scrub_legacy()
 
-    def claim(self, comment_id, media_id, user_id, username, text) -> bool:
+    def _hash(self, user_id: str) -> str:
+        return hmac.new(self._key, user_id.encode(), hashlib.sha256).hexdigest()[:32]
+
+    def tag(self, user_id: str) -> str:
+        """Identificador curto e irreversível para logs (nunca o @ nem o ID real)."""
+        return self._hash(user_id)[:8]
+
+    def _scrub_legacy(self) -> None:
+        """Migração: remove @/texto antigos e troca IDs numéricos crus pelo hash."""
+        with self._conn:
+            self._conn.execute("UPDATE events SET username=NULL, text=NULL WHERE username IS NOT NULL OR text IS NOT NULL")
+            for rid, uid in self._conn.execute("SELECT id, user_id FROM events").fetchall():
+                if uid.isdigit():
+                    self._conn.execute("UPDATE events SET user_id=? WHERE id=?", (self._hash(uid), rid))
+
+    def _maybe_purge(self) -> None:
+        if time.monotonic() - self._last_purge < 3600:
+            return
+        self._last_purge = time.monotonic()
+        cutoff = (datetime.now(UTC) - timedelta(days=self._days)).isoformat(timespec="seconds")
+        self._conn.execute("DELETE FROM events WHERE created_at < ?", (cutoff,))
+
+    def claim(self, comment_id, media_id, user_id) -> bool:
         """Reserva o envio. False se essa pessoa já recebeu (ou está recebendo) neste post."""
-        now = _now()
+        now, user_id = _now(), self._hash(user_id)
         with self._lock, self._conn:
+            self._maybe_purge()
             row = self._conn.execute(
                 "SELECT status FROM events WHERE media_id=? AND user_id=?",
                 (media_id, user_id),
@@ -45,9 +76,9 @@ class Database:
             if row is None:
                 try:
                     self._conn.execute(
-                        "INSERT INTO events (comment_id, media_id, user_id, username, text,"
-                        " status, created_at, updated_at) VALUES (?,?,?,?,?,'processing',?,?)",
-                        (comment_id, media_id, user_id, username, text, now, now),
+                        "INSERT INTO events (comment_id, media_id, user_id,"
+                        " status, created_at, updated_at) VALUES (?,?,?,'processing',?,?)",
+                        (comment_id, media_id, user_id, now, now),
                     )
                 except sqlite3.IntegrityError:  # mesmo comment_id reentregue
                     return False
@@ -55,9 +86,9 @@ class Database:
             if row[0] == "error":  # nova tentativa permitida após falha
                 try:
                     self._conn.execute(
-                        "UPDATE events SET comment_id=?, text=?, status='processing',"
+                        "UPDATE events SET comment_id=?, status='processing',"
                         " error=NULL, updated_at=? WHERE media_id=? AND user_id=?",
-                        (comment_id, text, now, media_id, user_id),
+                        (comment_id, now, media_id, user_id),
                     )
                 except sqlite3.IntegrityError:
                     return False
@@ -88,4 +119,4 @@ class Database:
         with self._lock:
             return self._conn.execute(
                 "SELECT comment_id, status, stage FROM events WHERE media_id=? AND user_id=?",
-                (media_id, user_id)).fetchone()
+                (media_id, self._hash(user_id))).fetchone()

@@ -1,4 +1,5 @@
 """Configuração: segredos vêm só de variáveis de ambiente (.env)."""
+import dataclasses
 import os
 from dataclasses import dataclass
 
@@ -17,6 +18,8 @@ class Settings:
     posts_file: str = "posts.yaml"
     bot_enabled: bool = True  # interruptor de emergência: BOT_ENABLED=false pausa tudo
     max_sends_per_hour: int = 120  # teto de DMs/hora, abaixo do limite da Meta
+    pii_key: str = ""  # chave do HMAC dos IDs guardados no banco
+    retention_days: int = 90  # registros mais antigos são apagados
 
     @property
     def graph_base(self) -> str:
@@ -37,7 +40,11 @@ def load_settings() -> Settings:
         posts_file=env("POSTS_FILE", "posts.yaml"),
         bot_enabled=env("BOT_ENABLED", "true").lower() != "false",
         max_sends_per_hour=int(env("MAX_SENDS_PER_HOUR", "120")),
+        pii_key=env("PII_HASH_KEY", ""),
+        retention_days=int(env("RETENTION_DAYS", "90")),
     )
+    if not s.pii_key:  # sem chave própria, usa o App Secret (trocá-lo muda os hashes: dedupe recomeça)
+        s = dataclasses.replace(s, pii_key=s.app_secret)
     missing = [n for n, v in (("IG_ID", s.ig_id), ("IG_ACCESS_TOKEN", s.access_token),
                               ("APP_SECRET", s.app_secret), ("VERIFY_TOKEN", s.verify_token)) if not v]
     if missing:  # falha cedo: sem segredo o webhook ficaria aberto ou quebrado

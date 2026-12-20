@@ -335,3 +335,46 @@ def test_missing_secrets_abort_startup(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     with pytest.raises(RuntimeError):
         config.load_settings()
+
+
+# ---- proteção de dados (LGPD) ----
+def test_db_stores_no_username_text_or_raw_id():
+    st = make_state()
+    handle_comment(comment("c1", "u1"), st)
+    row = st.db._conn.execute("SELECT user_id, username, text FROM events").fetchone()
+    assert row[1] is None and row[2] is None
+    assert "u1" not in row[0] and len(row[0]) == 32
+    assert st.db.lookup("M1", "u1") is not None  # ainda acha pelo ID real
+
+
+def test_retention_purges_old_rows():
+    st = make_state()
+    st.db.claim("old", "M1", "uOld")
+    st.db._conn.execute("UPDATE events SET created_at='2020-01-01T00:00:00+00:00'")
+    st.db._last_purge = 0.0
+    st.db.claim("new", "M1", "uNew")
+    assert st.db.status_of("old") is None and st.db.status_of("new") == "processing"
+
+
+def test_legacy_rows_are_scrubbed_on_startup(tmp_path):
+    import sqlite3
+    f = str(tmp_path / "b.db")
+    c = sqlite3.connect(f)
+    c.executescript("""CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, comment_id TEXT NOT NULL UNIQUE,
+        media_id TEXT NOT NULL, user_id TEXT NOT NULL, username TEXT, text TEXT, status TEXT NOT NULL, error TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        INSERT INTO events (comment_id,media_id,user_id,username,text,status,created_at,updated_at)
+        VALUES ('c','M1','1234567890123456','fulano','skills','sent','2099-01-01','2099-01-01');""")
+    c.commit(); c.close()
+    db = Database(f, "k")
+    row = db._conn.execute("SELECT user_id, username, text FROM events").fetchone()
+    assert row[1] is None and row[2] is None and row[0] != "1234567890123456"
+    assert db.lookup("M1", "1234567890123456") is not None  # dedupe continua valendo
+
+
+def test_logs_have_no_username_or_text(caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    st = make_state()
+    handle_comment(comment("c1", "u1", text="SKILLS segredo"), st)
+    assert "segredo" not in caplog.text and "u1" not in caplog.text

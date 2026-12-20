@@ -73,7 +73,7 @@ def handle_comment(c: Comment, st: State) -> None:
         return
     post = st.post_for(c.media_id)
     if post is None:
-        log.info("ignorado: post %s sem config (comentário de @%s)", c.media_id, c.username)
+        log.info("ignorado: post %s sem config (usuário %s)", c.media_id, st.db.tag(c.user_id))
         return
     if not contains_keyword(c.text, post.keyword):
         return
@@ -83,8 +83,8 @@ def handle_comment(c: Comment, st: State) -> None:
     if not st.can_send():
         log.warning("envio bloqueado (teto por hora ou freio ativo): comentário %s", c.comment_id)
         return
-    if not st.db.claim(c.comment_id, c.media_id, c.user_id, c.username, c.text):
-        log.info("duplicado: @%s já recebeu no post %s", c.username, c.media_id)
+    if not st.db.claim(c.comment_id, c.media_id, c.user_id):
+        log.info("duplicado: usuário %s já recebeu no post %s", st.db.tag(c.user_id), c.media_id)
         return
     try:
         if post.gate:  # 1ª mensagem: só o botão; os links saem depois do follow
@@ -95,17 +95,17 @@ def handle_comment(c: Comment, st: State) -> None:
     except MetaError as exc:
         st.record(False)
         st.db.mark(c.comment_id, "error", str(exc))
-        log.error("falha na DM para @%s: %s", c.username, exc)
+        log.error("falha na DM para %s: %s", st.db.tag(c.user_id), exc)
         return
     st.record(True)
     st.db.mark(c.comment_id, "sent")
     st.db.set_stage(c.comment_id, "gate_sent" if post.gate else "delivered")
-    log.info("DM enviada para @%s (post %s, gate=%s)", c.username, c.media_id, post.gate)
+    log.info("DM enviada para %s (post %s, gate=%s)", st.db.tag(c.user_id), c.media_id, post.gate)
     try:
         st.meta.reply_to_comment(c.comment_id, post.public_reply)
     except MetaError as exc:  # a DM já foi: só registra
         st.db.mark(c.comment_id, "sent", f"resposta pública falhou: {exc}")
-        log.warning("resposta pública falhou para @%s: %s", c.username, exc)
+        log.warning("resposta pública falhou para %s: %s", st.db.tag(c.user_id), exc)
 
 
 def _send_long(user_id: str, text: str, st: "State") -> None:
@@ -133,37 +133,37 @@ def handle_postback(pb: Postback, st: State) -> None:
         return
     row = st.db.lookup(media_id, pb.user_id)
     if row is None:
-        log.info("postback sem comentário prévio (user %s, post %s)", pb.user_id, media_id)
+        log.info("postback sem comentário prévio (user %s, post %s)", st.db.tag(pb.user_id), media_id)
         return
     comment_id, _status, stage = row
     if stage == "delivered":
-        log.info("postback repetido: user %s já recebeu os links", pb.user_id)
+        log.info("postback repetido: user %s já recebeu os links", st.db.tag(pb.user_id))
         return
     try:
         follows = st.meta.follows_business(pb.user_id)
     except MetaError as exc:
-        log.error("não consegui checar follow de %s: %s", pb.user_id, exc)
+        log.error("não consegui checar follow de %s: %s", st.db.tag(pb.user_id), exc)
         follows = False
     try:
         if follows:
             _deliver_links(pb.user_id, post, st)
             st.db.set_stage(comment_id, "delivered")
-            log.info("links entregues para user %s (post %s)", pb.user_id, media_id)
+            log.info("links entregues para user %s (post %s)", st.db.tag(pb.user_id), media_id)
         else:
             text = post.follow_text if action == "get" else post.not_following_text
             st.meta.send_buttons(pb.user_id, post.fmt(text), [
                 postback_button(post.follow_check_button, f"chk:{media_id}"),
                 url_button(post.fmt(post.follow_button), f"https://instagram.com/{post.account}"),
             ])
-            log.info("follow pendente para user %s (post %s)", pb.user_id, media_id)
+            log.info("follow pendente para user %s (post %s)", st.db.tag(pb.user_id), media_id)
     except MetaError as exc:
         st.db.mark(comment_id, "error", str(exc))
-        log.error("falha ao responder postback de %s: %s", pb.user_id, exc)
+        log.error("falha ao responder postback de %s: %s", st.db.tag(pb.user_id), exc)
 
 
 def build_state(settings: Settings) -> State:
     os.makedirs(os.path.dirname(settings.db_path) or ".", exist_ok=True)
-    return State(settings, Database(settings.db_path), MetaClient(settings), load_posts(settings.posts_file))
+    return State(settings, Database(settings.db_path, settings.pii_key, settings.retention_days), MetaClient(settings), load_posts(settings.posts_file))
 
 
 def create_app(state: State | None = None) -> FastAPI:
@@ -200,10 +200,10 @@ def create_app(state: State | None = None) -> FastAPI:
             return Response(status_code=200)
         body = await request.json()
         for comment in parse_comments(body):
-            log.info("comentário de @%s no post %s: %r", comment.username, comment.media_id, comment.text[:80])
+            log.info("comentário de %s no post %s", st.db.tag(comment.user_id), comment.media_id)
             background.add_task(handle_comment, comment, st)
         for pb in parse_postbacks(body):
-            log.info("toque em botão de user %s: %s", pb.user_id, pb.payload)
+            log.info("toque em botão de user %s: %s", st.db.tag(pb.user_id), pb.payload)
             background.add_task(handle_postback, pb, st)
         return Response(status_code=200)  # responder rápido; a Meta reenvia se demorar
 
