@@ -1,6 +1,8 @@
 """Servidor FastAPI: recebe o webhook de comentários e dispara a DM."""
 import logging
 import os
+import time
+from collections import deque
 from datetime import datetime
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
@@ -13,6 +15,7 @@ from .meta import MetaClient, MetaError, postback_button, url_button
 from .posts import PostConfig, load_posts, split_message
 from .webhook import Comment, Postback, parse_comments, parse_postbacks, valid_signature
 
+MAX_BODY = 256 * 1024  # webhooks da Meta são pequenos; recusa corpo maior antes de processar
 log = logging.getLogger("bot")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -21,6 +24,26 @@ class State:
     def __init__(self, settings: Settings, db: Database, meta: MetaClient, posts: dict[str, PostConfig]):
         self.settings, self.db, self.meta, self.posts = settings, db, meta, posts
         self._ts_cache: dict = {}
+        self._sent: deque = deque()  # instantes dos envios na última hora
+        self._fails = 0  # falhas seguidas da Meta
+        self._paused_until = 0.0
+
+    def can_send(self) -> bool:
+        """Teto por hora + freio: 5 falhas seguidas da Meta pausam os envios por 15 min.
+        shortcut: contadores em memória, zeram ao reiniciar; mover para o SQLite se isso virar problema."""
+        now = time.monotonic()
+        while self._sent and now - self._sent[0] > 3600:
+            self._sent.popleft()
+        if now < self._paused_until or len(self._sent) >= self.settings.max_sends_per_hour:
+            return False
+        self._sent.append(now)
+        return True
+
+    def record(self, ok: bool) -> None:
+        self._fails = 0 if ok else self._fails + 1
+        if self._fails >= 5:
+            self._paused_until = time.monotonic() + 900
+            log.error("5 falhas seguidas da Meta: envios pausados por 15 min")
 
     def post_for(self, media_id: str) -> PostConfig | None:
         """Config do post: por media_id, ou a entrada "*" (posts novos, filtrados pela data de corte)."""
@@ -53,6 +76,12 @@ def handle_comment(c: Comment, st: State) -> None:
         return
     if not contains_keyword(c.text, post.keyword):
         return
+    if post.expired():
+        log.info("ignorado: campanha %s encerrada", post.name)
+        return
+    if not st.can_send():
+        log.warning("envio bloqueado (teto por hora ou freio ativo): comentário %s", c.comment_id)
+        return
     if not st.db.claim(c.comment_id, c.media_id, c.user_id, c.username, c.text):
         log.info("duplicado: @%s já recebeu no post %s", c.username, c.media_id)
         return
@@ -63,9 +92,11 @@ def handle_comment(c: Comment, st: State) -> None:
         else:
             st.meta.private_reply(c.comment_id, post.render_dm())
     except MetaError as exc:
+        st.record(False)
         st.db.mark(c.comment_id, "error", str(exc))
         log.error("falha na DM para @%s: %s", c.username, exc)
         return
+    st.record(True)
     st.db.mark(c.comment_id, "sent")
     st.db.set_stage(c.comment_id, "gate_sent" if post.gate else "delivered")
     log.info("DM enviada para @%s (post %s, gate=%s)", c.username, c.media_id, post.gate)
@@ -155,10 +186,17 @@ def create_app(state: State | None = None) -> FastAPI:
 
     @app.post("/webhook")
     async def receive(request: Request, background: BackgroundTasks):
-        raw = await request.body()
         st: State = app.state.bot
+        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+            raise HTTPException(status_code=413, detail="corpo grande demais")
+        raw = await request.body()
+        if len(raw) > MAX_BODY:
+            raise HTTPException(status_code=413, detail="corpo grande demais")
         if not valid_signature(raw, request.headers.get("X-Hub-Signature-256"), st.settings.app_secret):
             raise HTTPException(status_code=403, detail="assinatura inválida")
+        if not st.settings.bot_enabled:  # interruptor de emergência
+            log.warning("BOT_ENABLED=false: evento descartado")
+            return Response(status_code=200)
         body = await request.json()
         for comment in parse_comments(body):
             log.info("comentário de @%s no post %s: %r", comment.username, comment.media_id, comment.text[:80])

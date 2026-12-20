@@ -1,5 +1,6 @@
 # Copie para posts.yaml e ajuste. Uma entrada por post.
 # media_id: ID do post (rode scripts/list_media.py) ou "*" = qualquer post (use com only_posts_after).
+allowed_domains: [github.com, example.com]  # só esses domínios podem aparecer nos links enviados
 posts:
   # Post fixado, com a trava de seguidores e uma lista de links.
   - name: exemplo-guia

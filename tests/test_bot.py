@@ -1,11 +1,10 @@
 import hashlib
 import hmac
 import json
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
-
-from datetime import datetime, timezone
 
 from app.config import Settings
 from app.db import Database
@@ -13,7 +12,13 @@ from app.main import State, create_app, handle_comment, handle_postback
 from app.matcher import contains_keyword
 from app.meta import MetaError
 from app.posts import PostConfig, split_message
-from app.webhook import Comment, Postback, parse_comments, parse_postbacks, valid_signature
+from app.webhook import (
+    Comment,
+    Postback,
+    parse_comments,
+    parse_postbacks,
+    valid_signature,
+)
 
 SECRET = "segredo-teste"
 
@@ -207,8 +212,8 @@ def cutoff_state(fake):
 def test_cutoff_old_post_ignored_new_post_served():
     fake = FakeMeta()
     fake.timestamps = {
-        "OLD": datetime(2026, 11, 24, 1, 29, tzinfo=timezone.utc),   # 22:29 do dia 23, antes do corte
-        "NEW": datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc),   # 09:00 em Brasília, depois do corte
+        "OLD": datetime(2026, 11, 24, 1, 29, tzinfo=UTC),   # 22:29 do dia 23, antes do corte
+        "NEW": datetime(2026, 11, 24, 12, 0, tzinfo=UTC),   # 09:00 em Brasília, depois do corte
     }
     st = cutoff_state(fake)
     handle_comment(comment("c1", media="OLD"), st)
@@ -243,3 +248,90 @@ def test_final_message_sent_verbatim_in_chunks():
     handle_postback(Postback("u1", "get:M1", "x"), st)
     assert len(fake.texts) > 1 and all(len(t[1].encode()) <= 1000 for t in fake.texts)
     assert "\n\n".join(t[1] for t in fake.texts) == LONG
+
+
+# ---- endurecimento de segurança ----
+def _signed(client, payload):
+    raw = json.dumps(payload).encode()
+    sig = "sha256=" + hmac.new(SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    return client.post("/webhook", content=raw, headers={"X-Hub-Signature-256": sig})
+
+
+_PAYLOAD = {"entry": [{"changes": [{"field": "comments", "value": {
+    "comment_id": "c9", "from": {"id": "u9", "username": "z"}, "media": {"id": "M1"}, "text": "skills"}}]}]}
+
+
+def test_appsecret_proof_sent_on_every_call():
+    import httpx
+
+    from app.meta import MetaClient
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.params.get("appsecret_proof"))
+        return httpx.Response(200, json={"is_user_follow_business": True, "timestamp": "2026-01-01T00:00:00+0000"})
+
+    m = MetaClient(Settings("IG", "tok", SECRET, "vt"), httpx.Client(transport=httpx.MockTransport(handler)))
+    m.reply_to_comment("c", "x"); m.follows_business("u"); m.media_timestamp("m")
+    want = hmac.new(SECRET.encode(), b"tok", hashlib.sha256).hexdigest()
+    assert seen == [want] * 3
+
+
+def test_kill_switch_discards_events():
+    st = make_state()
+    st.settings = Settings("IG", "tok", SECRET, "vt", bot_enabled=False)
+    assert _signed(TestClient(create_app(st)), _PAYLOAD).status_code == 200
+    assert st.meta.dms == []
+
+
+def test_oversized_body_rejected():
+    c = TestClient(create_app(make_state()))
+    assert c.post("/webhook", content=b"x" * (300 * 1024)).status_code == 413
+
+
+def test_hourly_cap_blocks_extra_sends():
+    st = make_state()
+    st.settings = Settings("IG", "tok", SECRET, "vt", max_sends_per_hour=1)
+    handle_comment(comment("c1", "u1"), st)
+    handle_comment(comment("c2", "u2"), st)
+    assert len(st.meta.dms) == 1
+
+
+def test_circuit_breaker_pauses_after_five_failures():
+    st = make_state(FakeMeta(fail_dm=True))
+    for i in range(5):
+        handle_comment(comment(f"c{i}", f"u{i}"), st)
+    st.meta.fail_dm = False
+    handle_comment(comment("cx", "ux"), st)
+    assert st.meta.dms == []
+
+
+def test_expired_campaign_ignored():
+    import dataclasses
+    st = make_state()
+    st.posts["M1"] = dataclasses.replace(POST, active_until="2020-01-01T00:00:00+00:00")
+    handle_comment(comment("c1"), st)
+    assert st.meta.dms == []
+
+
+def test_link_allowlist(tmp_path):
+    from app.posts import load_posts
+
+    def write(link, extra=""):
+        f = tmp_path / "p.yaml"
+        f.write_text(f'{extra}posts:\n  - {{name: a, media_id: "1", keyword: k, public_reply: r, links: ["T: {link}"]}}\n')
+        return str(f)
+
+    assert load_posts(write("https://github.com/x/y", "allowed_domains: [github.com]\n"))
+    for bad in ("http://github.com/x", "https://evil.com/x", "https://github.com.evil.com/x"):
+        with pytest.raises(ValueError):
+            load_posts(write(bad, "allowed_domains: [github.com]\n"))
+
+
+def test_missing_secrets_abort_startup(monkeypatch):
+    from app import config
+    monkeypatch.setattr(config, "load_dotenv", lambda: None)
+    for k in ("IG_ID", "IG_ACCESS_TOKEN", "APP_SECRET", "VERIFY_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(RuntimeError):
+        config.load_settings()

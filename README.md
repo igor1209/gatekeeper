@@ -172,3 +172,12 @@ O banco guarda o @ e o ID de quem comentou, para evitar envio duplicado. Não ve
     <img src="assets/wordmark.png" width="320" alt="Gatekeeper">
   </picture>
 </p>
+
+## Segurança
+
+- **Webhook:** assinatura `X-Hub-Signature-256` obrigatória, corpo limitado a 256 KB e o app não inicia sem `APP_SECRET`, `VERIFY_TOKEN`, `IG_ID` e `IG_ACCESS_TOKEN`.
+- **Graph API:** toda chamada leva `appsecret_proof` (HMAC-SHA256 do token com o App Secret), então um token vazado não funciona sozinho.
+- **Abuso:** teto de DMs por hora (`MAX_SENDS_PER_HOUR`), freio automático após 5 falhas seguidas da Meta e interruptor de emergência (`BOT_ENABLED=false`).
+- **Links:** só `https` e só domínios listados em `allowed_domains` no `posts.yaml`. Campanhas podem ter `active_until`.
+- **Container:** roda sem root, imagem base fixada por digest e dependências instaladas com hash (`--require-hashes`).
+- **CI:** pytest, ruff, bandit, pip-audit e gitleaks a cada push.

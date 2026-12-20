@@ -1,4 +1,6 @@
 """Cliente mínimo da Graph API: mensagens, botões, resposta pública e checagem de follow."""
+import hashlib
+import hmac
 from datetime import datetime
 
 import httpx
@@ -31,13 +33,18 @@ class MetaClient:
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self._s.access_token}"}
 
+    def _params(self, extra: dict | None = None) -> dict:
+        """appsecret_proof = HMAC-SHA256(token, app_secret): um token vazado não funciona sem o App Secret."""
+        proof = hmac.new(self._s.app_secret.encode(), self._s.access_token.encode(), hashlib.sha256).hexdigest()
+        return {**(extra or {}), "appsecret_proof": proof}
+
     def _check(self, resp: httpx.Response) -> dict:
         if resp.status_code >= 400:
             raise MetaError(f"{resp.status_code}: {resp.text[:300]}")
         return resp.json()
 
     def _post(self, path: str, body: dict) -> dict:
-        return self._check(self._http.post(f"{self._s.graph_base}/{path}", json=body, headers=self._headers()))
+        return self._check(self._http.post(f"{self._s.graph_base}/{path}", json=body, params=self._params(), headers=self._headers()))
 
     # --- private reply (1ª mensagem, ligada ao comentário; até 7 dias) ---
     def private_reply(self, comment_id: str, text: str) -> dict:
@@ -58,12 +65,12 @@ class MetaClient:
 
     def follows_business(self, igsid: str) -> bool:
         resp = self._http.get(f"{self._s.graph_base}/{igsid}",
-                              params={"fields": "is_user_follow_business"}, headers=self._headers())
+                              params=self._params({"fields": "is_user_follow_business"}), headers=self._headers())
         return bool(self._check(resp).get("is_user_follow_business"))
 
     def media_timestamp(self, media_id: str) -> datetime:
         resp = self._http.get(f"{self._s.graph_base}/{media_id}",
-                              params={"fields": "timestamp"}, headers=self._headers())
+                              params=self._params({"fields": "timestamp"}), headers=self._headers())
         return datetime.strptime(self._check(resp)["timestamp"], "%Y-%m-%dT%H:%M:%S%z")
 
     def reply_to_comment(self, comment_id: str, text: str) -> dict:

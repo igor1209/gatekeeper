@@ -15,6 +15,8 @@ class Settings:
     graph_version: str = "v27.0"
     db_path: str = "data/bot.db"
     posts_file: str = "posts.yaml"
+    bot_enabled: bool = True  # interruptor de emergência: BOT_ENABLED=false pausa tudo
+    max_sends_per_hour: int = 120  # teto de DMs/hora, abaixo do limite da Meta
 
     @property
     def graph_base(self) -> str:
@@ -24,7 +26,7 @@ class Settings:
 def load_settings() -> Settings:
     load_dotenv()
     env = os.environ.get
-    return Settings(
+    s = Settings(
         ig_id=env("IG_ID", ""),
         access_token=env("IG_ACCESS_TOKEN", ""),
         app_secret=env("APP_SECRET", ""),
@@ -33,4 +35,11 @@ def load_settings() -> Settings:
         graph_version=env("GRAPH_VERSION", "v27.0"),
         db_path=env("DB_PATH", "data/bot.db"),
         posts_file=env("POSTS_FILE", "posts.yaml"),
+        bot_enabled=env("BOT_ENABLED", "true").lower() != "false",
+        max_sends_per_hour=int(env("MAX_SENDS_PER_HOUR", "120")),
     )
+    missing = [n for n, v in (("IG_ID", s.ig_id), ("IG_ACCESS_TOKEN", s.access_token),
+                              ("APP_SECRET", s.app_secret), ("VERIFY_TOKEN", s.verify_token)) if not v]
+    if missing:  # falha cedo: sem segredo o webhook ficaria aberto ou quebrado
+        raise RuntimeError(f"variáveis obrigatórias ausentes: {', '.join(missing)}")
+    return s

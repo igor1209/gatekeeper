@@ -1,5 +1,8 @@
 """Configuração por post: palavra-chave, textos, links e (opcional) trava de seguidores."""
+import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 import yaml
 
@@ -30,7 +33,11 @@ class PostConfig:
     links_more_text: str = "E mais ⬇️"
     only_posts_after: str = ""  # ISO 8601 com fuso; só vale p/ posts publicados depois (use com media_id "*")
     final_message: str = ""  # texto final verbatim; se preenchido, substitui links_text + links
+    active_until: str = ""  # ISO 8601 com fuso; depois disso novos comentários são ignorados
     links_mode: str = "text"  # "text" = tudo em 1 mensagem; "buttons" = botões (máx. 3 por mensagem)
+
+    def expired(self) -> bool:
+        return bool(self.active_until) and datetime.now(UTC) > datetime.fromisoformat(self.active_until)
 
     def render_dm(self) -> str:
         numbered = "\n".join(f"{i}. {link}" for i, link in enumerate(self.links, 1))
@@ -73,14 +80,26 @@ def split_message(text: str, limit: int = 900) -> list[str]:
     return chunks
 
 
+def check_urls(cfg: PostConfig, allowed: list[str]) -> None:
+    """Todo link enviado precisa ser https e, se houver allowlist, de um domínio permitido."""
+    urls = [u for _, u in cfg.link_buttons()] + re.findall(r"https?://\S+", cfg.final_message + cfg.dm_text + cfg.links_text)
+    for u in urls:
+        p = urlparse(u)
+        host = p.hostname or ""
+        if p.scheme != "https" or (allowed and not any(host == d or host.endswith("." + d) for d in allowed)):
+            raise ValueError(f"post {cfg.name}: link não permitido: {u}")
+
+
 def load_posts(path: str) -> dict[str, PostConfig]:
     with open(path, encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
+    allowed = [d.lower() for d in raw.get("allowed_domains", [])]
     posts: dict[str, PostConfig] = {}
     for item in raw.get("posts", []):
         item = dict(item)
         item["media_id"] = str(item["media_id"])
         item["links"] = list(item.get("links", []))
         cfg = PostConfig(**item)
+        check_urls(cfg, allowed)
         posts[cfg.media_id] = cfg
     return posts

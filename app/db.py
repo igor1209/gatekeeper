@@ -1,7 +1,7 @@
 """SQLite: dedupe (1 DM por pessoa por post) e log de cada comentário."""
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -21,7 +21,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_media_user ON events (media_id, user_id);
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 class Database:
