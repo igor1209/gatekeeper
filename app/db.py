@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS events (
     updated_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_media_user ON events (media_id, user_id);
+CREATE TABLE IF NOT EXISTS wa_messages (
+    wamid TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -63,6 +67,7 @@ class Database:
         self._last_purge = time.monotonic()
         cutoff = (datetime.now(UTC) - timedelta(days=self._days)).isoformat(timespec="seconds")
         self._conn.execute("DELETE FROM events WHERE created_at < ?", (cutoff,))
+        self._conn.execute("DELETE FROM wa_messages WHERE created_at < ?", (cutoff,))
 
     def claim(self, comment_id, media_id, user_id) -> bool:
         """Reserva o envio. False se essa pessoa já recebeu (ou está recebendo) neste post."""
@@ -94,6 +99,16 @@ class Database:
                     return False
                 return True
             return False
+
+    def claim_wamid(self, wamid: str) -> bool:
+        """True na primeira vez que vê esta mensagem do WhatsApp; a Meta reenvia webhooks, então o resto é duplicata."""
+        with self._lock, self._conn:
+            self._maybe_purge()
+            try:
+                self._conn.execute("INSERT INTO wa_messages (wamid, created_at) VALUES (?, ?)", (wamid, _now()))
+            except sqlite3.IntegrityError:
+                return False
+            return True
 
     def mark(self, comment_id: str, status: str, error: str | None = None) -> None:
         with self._lock, self._conn:

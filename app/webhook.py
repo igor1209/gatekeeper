@@ -3,6 +3,8 @@ import hashlib
 import hmac
 from dataclasses import dataclass
 
+MAX_BODY = 256 * 1024  # webhooks da Meta são pequenos; recusa corpo maior antes de processar
+
 
 @dataclass(frozen=True)
 class Comment:

@@ -13,9 +13,16 @@ from .db import Database
 from .matcher import contains_keyword
 from .meta import MetaClient, MetaError, postback_button, url_button
 from .posts import PostConfig, load_posts, split_message
-from .webhook import Comment, Postback, parse_comments, parse_postbacks, valid_signature
+from .webhook import (
+    MAX_BODY,
+    Comment,
+    Postback,
+    parse_comments,
+    parse_postbacks,
+    valid_signature,
+)
+from .whatsapp import WhatsAppClient, add_whatsapp_routes
 
-MAX_BODY = 256 * 1024  # webhooks da Meta são pequenos; recusa corpo maior antes de processar
 log = logging.getLogger("bot")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # o INFO do httpx imprime a URL com o appsecret_proof
@@ -25,6 +32,7 @@ class State:
     def __init__(self, settings: Settings, db: Database, meta: MetaClient, posts: dict[str, PostConfig]):
         self.settings, self.db, self.meta, self.posts = settings, db, meta, posts
         self._ts_cache: dict = {}
+        self.wa = None  # cliente do WhatsApp; só existe se as variáveis WHATSAPP_* estiverem definidas
         self._sent: deque = deque()  # instantes dos envios na última hora
         self._fails = 0  # falhas seguidas da Meta
         self._paused_until = 0.0
@@ -163,7 +171,10 @@ def handle_postback(pb: Postback, st: State) -> None:
 
 def build_state(settings: Settings) -> State:
     os.makedirs(os.path.dirname(settings.db_path) or ".", exist_ok=True)
-    return State(settings, Database(settings.db_path, settings.pii_key, settings.retention_days), MetaClient(settings), load_posts(settings.posts_file))
+    st = State(settings, Database(settings.db_path, settings.pii_key, settings.retention_days), MetaClient(settings), load_posts(settings.posts_file))
+    if settings.whatsapp_enabled:
+        st.wa = WhatsAppClient(settings)
+    return st
 
 
 def create_app(state: State | None = None) -> FastAPI:
@@ -207,6 +218,8 @@ def create_app(state: State | None = None) -> FastAPI:
             background.add_task(handle_postback, pb, st)
         return Response(status_code=200)  # responder rápido; a Meta reenvia se demorar
 
+    if app.state.bot.settings.whatsapp_enabled:
+        add_whatsapp_routes(app, app.state.bot)
     return app
 
 

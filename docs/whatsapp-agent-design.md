@@ -1,6 +1,6 @@
 # Desenho: agente de WhatsApp (Fase 3) com Managed Agents
 
-Status: proposta, nada implementado. Escrito em 20/12/2026. Decisão tomada: o laço do agente roda no **Managed Agents** da Anthropic.
+Status: M1 implementado e testado localmente (webhook, assinatura, dedupe, resposta fixa); ainda não está no ar. M2 em diante depende dos pré-requisitos. Escrito em 20/12/2026. Decisão tomada: o laço do agente roda no **Managed Agents** da Anthropic.
 
 ## Objetivo
 
@@ -82,7 +82,7 @@ Aqui o cliente é o adversário em potencial (injeção direta). Camadas, da mai
 ## Plano em etapas
 
 1. **Pré-requisitos (você):** conta WhatsApp Business com número de teste, conta de serviço do Google Agenda, informações e horários do negócio, e credenciais da API da Anthropic.
-2. **M1:** webhook do WhatsApp com assinatura, dedupe, hash do telefone e eco de teste.
+2. **M1 (feito, falta testar com o número real):** `app/whatsapp.py` com verificação do webhook, assinatura, limite de corpo, dedupe por `wamid`, interruptor, teto de envios e resposta fixa de teste que não repete o texto do cliente. O canal só liga se `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` e `WHATSAPP_VERIFY_TOKEN` existirem; sem eles as rotas nem são registradas. Telefone nunca vai para log nem banco; logs usam um código curto.
 3. **M2:** agente e ambiente com `ant apply`, ferramenta só de consulta, medição de latência da primeira mensagem e de custo por sessão, e avaliação de injeção.
 4. **M3:** reserva e cancelamento com a confirmação montada pelo código.
 5. **M4:** orçamentos, job de apagar sessões, resumo noturno para o dono, atualização de `PRIVACY.md` e `SECURITY.md`.

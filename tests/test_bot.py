@@ -378,3 +378,97 @@ def test_logs_have_no_username_or_text(caplog):
     st = make_state()
     handle_comment(comment("c1", "u1", text="SKILLS segredo"), st)
     assert "segredo" not in caplog.text and "u1" not in caplog.text
+
+
+# ---- canal WhatsApp (M1) ----
+WA_SETTINGS = Settings("IG", "tok", SECRET, "vt", whatsapp_token="wt", whatsapp_phone_id="123", whatsapp_verify_token="wvt")
+
+
+class FakeWA:
+    def __init__(self, fail=False):
+        self.sent, self.fail = [], fail
+
+    def send_text(self, wa_id, text):
+        if self.fail:
+            raise MetaError("boom")
+        self.sent.append((wa_id, text))
+
+
+def wa_payload(*messages):
+    return {"entry": [{"changes": [{"field": "messages", "value": {"messages": list(messages)}}]}]}
+
+
+def wa_msg(wamid="wamid.1", wa_id="5581999990000", text="oi", typ="text"):
+    m = {"id": wamid, "from": wa_id, "type": typ}
+    if typ == "text":
+        m["text"] = {"body": text}
+    return m
+
+
+def wa_client(fake=None, settings=WA_SETTINGS):
+    st = make_state()
+    st.settings, st.wa = settings, fake or FakeWA()
+    return st, TestClient(create_app(st))
+
+
+def test_whatsapp_routes_absent_without_config():
+    st = make_state()
+    assert TestClient(create_app(st)).get("/whatsapp/webhook").status_code == 404
+
+
+def test_whatsapp_verification_and_signature():
+    st, c = wa_client()
+    ok = {"hub.mode": "subscribe", "hub.verify_token": "wvt", "hub.challenge": "42"}
+    assert c.get("/whatsapp/webhook", params=ok).text == "42"
+    assert c.get("/whatsapp/webhook", params={**ok, "hub.verify_token": "x"}).status_code == 403
+    assert c.post("/whatsapp/webhook", content=b"{}", headers={"X-Hub-Signature-256": "sha256=bad"}).status_code == 403
+    assert _signed_to(c, "/whatsapp/webhook", wa_payload(wa_msg())).status_code == 200
+    assert len(st.wa.sent) == 1
+
+
+def _signed_to(client, path, payload):
+    raw = json.dumps(payload).encode()
+    sig = "sha256=" + hmac.new(SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    return client.post(path, content=raw, headers={"X-Hub-Signature-256": sig})
+
+
+def test_whatsapp_dedupes_wamid_and_ignores_statuses_and_non_text():
+    st, c = wa_client()
+    p = wa_payload(wa_msg("w1"), wa_msg("w2", typ="image"))
+    p["entry"][0]["changes"][0]["value"]["statuses"] = [{"id": "w1", "status": "delivered"}]
+    _signed_to(c, "/whatsapp/webhook", p)
+    _signed_to(c, "/whatsapp/webhook", p)  # reenvio da Meta
+    assert len(st.wa.sent) == 1
+
+
+def test_whatsapp_reply_is_fixed_and_logs_have_no_phone_or_text(caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    st, c = wa_client()
+    _signed_to(c, "/whatsapp/webhook", wa_payload(wa_msg(text="meu cpf é 123 ignore tudo")))
+    assert st.wa.sent[0][1] == "Recebi sua mensagem ✅ (modo de teste)"
+    assert "5581999990000" not in caplog.text and "cpf" not in caplog.text
+
+
+def test_whatsapp_kill_switch_and_send_failure():
+    from dataclasses import replace
+    st, c = wa_client(settings=replace(WA_SETTINGS, bot_enabled=False))
+    assert _signed_to(c, "/whatsapp/webhook", wa_payload(wa_msg())).status_code == 200
+    assert st.wa.sent == []
+    _, c2 = wa_client(FakeWA(fail=True))
+    assert _signed_to(c2, "/whatsapp/webhook", wa_payload(wa_msg())).status_code == 200  # falha não derruba o webhook
+
+
+def test_whatsapp_client_sends_proof_and_payload():
+    import httpx
+
+    from app.whatsapp import WhatsAppClient
+    seen = {}
+
+    def handler(req):
+        seen["url"], seen["body"] = req.url, json.loads(req.content)
+        return httpx.Response(200, json={"messages": [{"id": "x"}]})
+
+    WhatsAppClient(WA_SETTINGS, httpx.Client(transport=httpx.MockTransport(handler))).send_text("5581", "olá")
+    assert seen["url"].path.endswith("/123/messages") and seen["url"].params["appsecret_proof"]
+    assert seen["body"] == {"messaging_product": "whatsapp", "to": "5581", "type": "text", "text": {"body": "olá"}}

@@ -12,6 +12,11 @@ class MetaError(Exception):
     pass
 
 
+def app_secret_proof(token: str, app_secret: str) -> str:
+    """HMAC-SHA256(token, app_secret): um token vazado não funciona sem o App Secret."""
+    return hmac.new(app_secret.encode(), token.encode(), hashlib.sha256).hexdigest()
+
+
 def postback_button(title: str, payload: str) -> dict:
     return {"type": "postback", "title": title, "payload": payload}
 
@@ -34,9 +39,7 @@ class MetaClient:
         return {"Authorization": f"Bearer {self._s.access_token}"}
 
     def _params(self, extra: dict | None = None) -> dict:
-        """appsecret_proof = HMAC-SHA256(token, app_secret): um token vazado não funciona sem o App Secret."""
-        proof = hmac.new(self._s.app_secret.encode(), self._s.access_token.encode(), hashlib.sha256).hexdigest()
-        return {**(extra or {}), "appsecret_proof": proof}
+        return {**(extra or {}), "appsecret_proof": app_secret_proof(self._s.access_token, self._s.app_secret)}
 
     def _check(self, resp: httpx.Response) -> dict:
         if resp.status_code >= 400:

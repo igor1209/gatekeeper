@@ -18,8 +18,15 @@ class Settings:
     posts_file: str = "posts.yaml"
     bot_enabled: bool = True  # interruptor de emergência: BOT_ENABLED=false pausa tudo
     max_sends_per_hour: int = 120  # teto de DMs/hora, abaixo do limite da Meta
+    whatsapp_token: str = ""  # canal WhatsApp: só liga se os três WHATSAPP_* existirem
+    whatsapp_phone_id: str = ""
+    whatsapp_verify_token: str = ""
     pii_key: str = ""  # chave do HMAC dos IDs guardados no banco
     retention_days: int = 90  # registros mais antigos são apagados
+
+    @property
+    def whatsapp_enabled(self) -> bool:
+        return bool(self.whatsapp_token and self.whatsapp_phone_id and self.whatsapp_verify_token)
 
     @property
     def graph_base(self) -> str:
@@ -40,6 +47,9 @@ def load_settings() -> Settings:
         posts_file=env("POSTS_FILE", "posts.yaml"),
         bot_enabled=env("BOT_ENABLED", "true").lower() != "false",
         max_sends_per_hour=int(env("MAX_SENDS_PER_HOUR", "120")),
+        whatsapp_token=env("WHATSAPP_TOKEN", ""),
+        whatsapp_phone_id=env("WHATSAPP_PHONE_ID", ""),
+        whatsapp_verify_token=env("WHATSAPP_VERIFY_TOKEN", ""),
         pii_key=env("PII_HASH_KEY", ""),
         retention_days=int(env("RETENTION_DAYS", "90")),
     )
