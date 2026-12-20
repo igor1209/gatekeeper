@@ -96,19 +96,22 @@
   /* guarda: cancela e olhos */
   const face = $('#face'), hint = $('#face-hint');
   if (face) {
+    const head = $('.face__head', face);
+    const msgs = ['Toque no guarda: ele não deixa passar.', 'Só passa quem segue. De novo?', 'Ele continua de cara fechada.'];
+    let n = 0;
     face.addEventListener('click', () => {
-      const on = face.getAttribute('aria-pressed') !== 'true';
-      face.setAttribute('aria-pressed', on);
-      hint.textContent = on ? 'Cancela levantada. Toque de novo para baixar.' : 'Toque no guarda: ele levanta a cancela.';
+      hint.textContent = msgs[++n % msgs.length];
+      face.setAttribute('aria-pressed', n % 2 === 1);
+      if (reduced) return;
+      face.classList.remove('is-no'); void face.offsetWidth; face.classList.add('is-no');
     });
-    const eyes = $('.face__eyes', face);
     if (matchMedia('(pointer:fine)').matches) {
       addEventListener('pointermove', (e) => {
         if (reduced) return;
         const r = face.getBoundingClientRect();
         const dx = clamp((e.clientX - (r.left + r.width / 2)) / innerWidth, -1, 1);
         const dy = clamp((e.clientY - (r.top + r.height / 2)) / innerHeight, -1, 1);
-        eyes.style.transform = `translate(${(dx * 6).toFixed(1)}px,${(dy * 4).toFixed(1)}px)`;
+        head.style.transform = `translate(${(dx * 5).toFixed(1)}px,${(dy * 3).toFixed(1)}px) rotate(${(dx * 5).toFixed(1)}deg)`;
       }, { passive: true });
     }
   }
