@@ -14,3 +14,6 @@ branding/
 
 # claude-lock.json guarda IDs da sua conta; fica fora do repositório público
 claude-lock.json
+
+# saída da skill de design
+.taste-skill/

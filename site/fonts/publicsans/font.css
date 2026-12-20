@@ -1,0 +1,9 @@
+/* Public Sans, licença OFL (OFL.txt nesta pasta). */
+@font-face {
+  font-family: "Public Sans";
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("PublicSans.woff2") format("woff2");
+}
+.ts-title { font-family: "Public Sans", system-ui, sans-serif; font-weight: 630; }

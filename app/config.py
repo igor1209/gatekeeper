@@ -36,6 +36,7 @@ class Settings:
     token_enc_key: str = ""  # 32 bytes em base64: cifra os tokens dos clientes (multi-cliente)
     ig_app_id: str = ""  # client_id do login da Meta
     ig_app_secret: str = ""  # padrão: app_secret
+    allowed_hosts: str = ""  # hosts aceitos, separados por vírgula (ex.: app.fly.dev); vazio = qualquer
     public_base_url: str = ""  # ex.: https://exemplo.fly.dev, sem barra final
 
     @property
@@ -88,6 +89,7 @@ def load_settings() -> Settings:
         ig_app_id=env("IG_APP_ID", ""),
         ig_app_secret=env("IG_APP_SECRET", ""),
         public_base_url=env("PUBLIC_BASE_URL", "").rstrip("/"),
+        allowed_hosts=env("ALLOWED_HOSTS", ""),
     )
     if not s.ig_app_secret:
         s = dataclasses.replace(s, ig_app_secret=s.app_secret)

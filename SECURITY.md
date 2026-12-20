@@ -40,3 +40,22 @@ Vale só quando `TOKEN_ENC_KEY`, `IG_APP_ID` e `PUBLIC_BASE_URL` estão definido
 - Backup do banco depende dos snapshots do volume do Fly; perder o banco só causa reenvio, não perda de dados de clientes.
 - O agente de WhatsApp ainda não rodou contra a API real: `scripts/eval_injection.py` precisa ser executado e passar antes de atender clientes.
 - A agenda real (Google) não existe ainda; hoje só há a agenda em memória, usada em testes e demonstração.
+
+## Proteção das rotas
+
+Vale para todas as rotas do servidor (`app/hardening.py`):
+
+- **Sem documentação aberta:** `/docs`, `/redoc` e `/openapi.json` não existem. Quem varre o servidor não vê a lista de rotas.
+- **Cabeçalhos em toda resposta:** HSTS, `nosniff`, proibição de abrir dentro de outro site (`X-Frame-Options` e `frame-ancestors`), `Referrer-Policy`, `Permissions-Policy`, isolamento de origem (COOP e CORP), `Cache-Control: no-store` e `X-Robots-Tag: noindex`. As páginas do painel e da conexão mantêm a política própria, mais restrita.
+- **Erros genéricos:** 400, 403, 404, 405, 413 e 500 devolvem só uma frase fixa. Nada de nome de campo, valor recebido, rota ou texto de exceção. A validação padrão do framework (422) vira 400.
+- **Servidor sem nome nem versão:** o uvicorn sobe com `--no-server-header`.
+- **Limite por IP:** `/admin` e `/connect` aceitam 60 pedidos por minuto por IP. Um IP que gera mais de 20 respostas 404 ou 405 em um minuto fica bloqueado por 10 minutos, o que barra varredura de rotas. `/health`, `/robots.txt` e os webhooks da Meta nunca são limitados: quem protege os webhooks é a assinatura.
+- **Hosts aceitos (opcional):** com `ALLOWED_HOSTS` definido, pedidos com outro `Host` recebem 404.
+- **Robôs:** `/robots.txt` proíbe indexação.
+- **Dados do cliente só atrás de login:** nenhuma rota pública devolve @, texto de comentário, token ou ID de cliente. O painel exige sessão assinada, origem confirmada e cookie `HttpOnly`, `SameSite=Strict` e `Secure`.
+
+Limites: os contadores ficam em memória e valem por máquina. Com mais de uma máquina, o limite passa a ser por máquina. O IP vem do cabeçalho `fly-client-ip`, que só o proxy do Fly define.
+
+## Campanhas de cliente
+
+O operador cria campanhas em `/admin/clientes/<id>`. Todo texto passa por validação antes de gravar (`check_texts` e `check_urls` em `app/posts.py`): só os marcadores `{account}` e `{links}`, limites de tamanho da Meta (1000 bytes por mensagem, 20 caracteres por botão), @ da conta no formato do Instagram, datas ISO com fuso e links só em `https`. O formulário recusa `{` e `}` na mensagem. Cada cliente tem no máximo 50 campanhas.

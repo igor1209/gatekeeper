@@ -28,3 +28,13 @@ A conta própria (@igorswrv) não aparece nessa lista e não pode ser apagada po
 
 ## Ainda não existe
 Painel de login para o cliente, criação de campanha pelo cliente (hoje as campanhas ficam no banco, sem tela) e aviso por e-mail.
+
+## Campanhas de um cliente
+
+1. No painel, abra o cliente e toque em **Campanhas**.
+2. Escolha o post. Com o Instagram do cliente conectado, a lista mostra os últimos 12 posts. Se a Meta não responder, cole o número do post.
+3. Preencha a palavra-chave, a mensagem entregue e, se quiser, os links (um por linha, no formato `Título: https://…`).
+4. Deixe marcada a trava de seguidores para entregar só a quem segue a conta. Ela exige a conta conectada.
+5. Salve. A campanha vale na hora para esse cliente e para nenhum outro.
+
+Para encerrar uma campanha, apague-a na mesma tela.

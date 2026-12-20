@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .db import DEFAULT_TENANT
-from .posts import PostConfig, check_urls
+from .posts import PostConfig, check_texts, check_urls
 
 log = logging.getLogger("bot")
 CTX_TTL = 60  # segundos: campanhas e token em cache; invalidate() força a releitura
@@ -28,6 +28,7 @@ def config_from_dict(media_id: str, d: dict) -> PostConfig:
         cfg = PostConfig(**item)
     except TypeError as exc:
         raise ValueError(str(exc)) from None
+    check_texts(cfg)
     check_urls(cfg, [])  # só https; lista de domínios por cliente fica para depois
     return cfg
 
@@ -52,6 +53,16 @@ class Registry:
         self._factory = meta_factory or _default_meta  # (settings, ig_id, token) -> cliente da Meta
         self._cache: dict[str, tuple[float, str, TenantCtx]] = {}
         self._lock = threading.Lock()
+
+    def meta_for(self, acc):
+        """Cliente da Meta com o token do cliente (decifrado só aqui), ou None se não der para ler."""
+        try:
+            from .vault import aad_for, decrypt, load_key
+            token = decrypt(load_key(self.st.settings.token_enc_key), acc.token_enc, aad_for(acc.tenant_id, acc.ig_id))
+        except Exception as exc:  # noqa: BLE001 - VaultError, módulo ausente ou chave ruim
+            log.error("token do cliente %s ilegível: %s", acc.tenant_id, type(exc).__name__)
+            return None
+        return self._factory(self.st.settings, acc.ig_id, token)
 
     def invalidate(self, tenant_id: str) -> None:
         with self._lock:

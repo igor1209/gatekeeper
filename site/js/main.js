@@ -1,182 +1,251 @@
-(() => {
+/* Gatekeeper: página de apresentação. Tudo roda no navegador, com dados fictícios.
+   As regras vêm de demo/logic.js (as mesmas do bot: palavra sem acento nem caixa, 1 DM por pessoa por post,
+   follow checado só no toque do botão). */
+(function () {
   'use strict';
-  window.__gk = 1; // avisa o script inline que o JS carregou; sem isso a classe .js cai e o conteúdo fica visível
-  const $ = (s, r = document) => r.querySelector(s);
-  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-  const mq = matchMedia('(prefers-reduced-motion: reduce)');
-  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-  let reduced = mq.matches;
+  var L = window.GKLogic;
+  if (!L) return;
 
-  /* revelar ao rolar */
-  const rev = $$('[data-reveal]');
-  if ('IntersectionObserver' in window && !reduced) {
-    const io = new IntersectionObserver((es) => es.forEach((e) => {
-      if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-    }), { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
-    rev.forEach((el) => io.observe(el));
-  } else rev.forEach((el) => el.classList.add('in'));
+  var KEY = 'skills', ME = '@voce', ACC = 'sua_conta';
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var STAGE_NAME = { comentou: 'Comentou', dm: 'DM enviada', espera: 'Aguardando follow', liberado: 'Liberado' };
+  var GATE = 'Opa! Vi seu comentário 👀\n\nToque no botão abaixo que eu libero o material pra você.';
+  var FOLLOW = 'Falta só uma coisa 👀\nPara liberar o material, segue @' + ACC + ' no Instagram.\n\nDepois toque em "Já estou seguindo" no botão abaixo que eu libero na hora.';
+  var NOT_YET = 'Ainda não vi o follow por aqui 👀\nSegue @' + ACC + ' e toque em "Já estou seguindo" de novo.';
+  var LINKS = 'Tá na mão! Aqui está o guia ⬇️\n\n➡️ Guia\nexemplo.com/guia\n\n➡️ Checklist\nexemplo.com/checklist';
 
-  /* palavras da frase acendem com a rolagem */
-  const st = $('#statement');
-  const words = [];
-  if (st) {
-    st.innerHTML = st.textContent.trim().split(/\s+/).map((w) => `<span class="w">${w}</span>`).join(' ');
-    words.push(...$$('.w', st));
+  function $(s, r) { return (r || document).querySelector(s); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
   }
-
-  /* cena presa à rolagem */
-  const scene = $('#fluxo');
-  const steps = $$('.step', scene);
-  const msgs = $$('.msg', scene);
-  let pinned = false, cur = 0;
-  const showStep = (n) => {
-    if (n === cur) return;
-    cur = n;
-    msgs.forEach((m) => m.classList.toggle('on', +m.dataset.s <= n));
-    steps.forEach((s) => {
-      const on = +s.dataset.step === n;
-      s.classList.toggle('is-active', on);
-      const b = $('.step-btn', s);
-      if (b) on ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current');
-    });
-  };
-  const buttons = () => {
-    steps.forEach((s) => {
-      const h = $('h3', s);
-      if (pinned && !$('.step-btn', h)) {
-        const b = document.createElement('button');
-        b.type = 'button'; b.className = 'step-btn'; b.textContent = h.textContent;
-        b.addEventListener('click', () => {
-          const n = +s.dataset.step;
-          const top = scene.getBoundingClientRect().top + scrollY;
-          const range = scene.offsetHeight - innerHeight;
-          scrollTo({ top: top + ((n - 0.5) / steps.length) * range, behavior: reduced ? 'auto' : 'smooth' });
-        });
-        h.textContent = ''; h.append(b);
-      } else if (!pinned && $('.step-btn', h)) h.textContent = $('.step-btn', h).textContent;
-    });
-  };
-  const setPinned = () => {
-    pinned = !reduced;
-    scene.classList.toggle('is-pinned', pinned);
-    buttons();
-    cur = 0;
-    if (pinned) showStep(1);
-    else { msgs.forEach((m) => m.classList.add('on')); steps.forEach((s) => s.classList.remove('is-active')); }
-  };
-  setPinned();
-
-  /* barra de progresso e loop de rolagem */
-  const bar = $('.progress');
-  let tick = false;
-  const frame = () => {
-    tick = false;
-    const h = document.documentElement;
-    bar.style.setProperty('--sp', clamp(scrollY / (h.scrollHeight - innerHeight || 1)).toFixed(4));
-    if (pinned) {
-      const r = scene.getBoundingClientRect();
-      const range = r.height - innerHeight;
-      const p = clamp(-r.top / range);
-      scene.style.setProperty('--p', p.toFixed(4));
-      showStep(clamp(Math.floor(p * steps.length) + 1, 1, steps.length));
-    }
-    if (words.length && !reduced) {
-      const r = st.getBoundingClientRect();
-      const p = clamp((innerHeight * 0.85 - r.top) / (r.height + innerHeight * 0.35));
-      const n = Math.round(p * words.length);
-      words.forEach((w, i) => w.classList.toggle('on', i < n));
-    }
-  };
-  const req = () => { if (!tick) { tick = true; requestAnimationFrame(frame); } };
-  addEventListener('scroll', req, { passive: true });
-  addEventListener('resize', req);
-  mq.addEventListener('change', () => { reduced = mq.matches; setPinned(); frame(); });
-  frame();
-
-  /* guarda: cancela e olhos */
-  const face = $('#face'), hint = $('#face-hint');
-  if (face) {
-    const head = $('.face__head', face);
-    const msgs = ['Toque no guarda: ele não deixa passar.', 'Só passa quem segue. De novo?', 'Ele continua de cara fechada.'];
-    let n = 0;
-    face.addEventListener('click', () => {
-      hint.textContent = msgs[++n % msgs.length];
-      face.setAttribute('aria-pressed', n % 2 === 1);
-      if (reduced) return;
-      face.classList.remove('is-no'); void face.offsetWidth; face.classList.add('is-no');
-    });
-    if (matchMedia('(pointer:fine)').matches) {
-      addEventListener('pointermove', (e) => {
-        if (reduced) return;
-        const r = face.getBoundingClientRect();
-        const dx = clamp((e.clientX - (r.left + r.width / 2)) / innerWidth, -1, 1);
-        const dy = clamp((e.clientY - (r.top + r.height / 2)) / innerHeight, -1, 1);
-        head.style.transform = `translate(${(dx * 5).toFixed(1)}px,${(dy * 3).toFixed(1)}px) rotate(${(dx * 5).toFixed(1)}deg)`;
-      }, { passive: true });
-    }
-  }
-
-  /* botões levemente atraídos pelo ponteiro */
-  if (matchMedia('(pointer:fine)').matches) {
-    $$('.btn').forEach((b) => {
-      b.addEventListener('pointermove', (e) => {
-        if (reduced) return;
-        const r = b.getBoundingClientRect();
-        b.style.setProperty('--mx', ((e.clientX - r.left - r.width / 2) * 0.08).toFixed(1) + 'px');
-        b.style.setProperty('--my', ((e.clientY - r.top - r.height / 2) * 0.16).toFixed(1) + 'px');
+  function paragraphs(box, text) {
+    text.split('\n\n').forEach(function (block) {
+      var p = el('p');
+      block.split('\n').forEach(function (line, i) {
+        if (i) p.appendChild(document.createElement('br'));
+        p.appendChild(document.createTextNode(line));
       });
-      b.addEventListener('pointerleave', () => { b.style.setProperty('--mx', '0px'); b.style.setProperty('--my', '0px'); });
+      box.appendChild(p);
+    });
+    return box;
+  }
+
+  /* ---------- palavra-chave ---------- */
+  var kw = $('#kw'), kwList = $('#kw-list');
+  var SAMPLES = ['SKILLS', 'Skílls!!', 'quero as skills', 'Me manda as SKILLS pfv', 'skill', 'ski lls'];
+  function renderKw() {
+    kwList.textContent = '';
+    SAMPLES.forEach(function (s) {
+      var ok = L.containsKeyword(s, kw.value);
+      var li = el('li'), left = el('div');
+      left.appendChild(el('b', '', s));
+      left.appendChild(el('small', '', 'o bot lê: ' + L.normalize(s)));
+      li.appendChild(left);
+      li.appendChild(el('span', 'tag' + (ok ? ' tag--yes' : ''), ok ? 'recebe a DM' : 'ignorado'));
+      kwList.appendChild(li);
+    });
+  }
+  if (kw && kwList) { kw.addEventListener('input', renderKw); renderKw(); }
+
+  /* ---------- conversa e painel ---------- */
+  var thread = $('#thread'), composer = $('#composer'), input = $('#c-text');
+  var statsBox = $('#stats'), board = $('#board'), foot = $('#win-foot');
+  var radios = document.querySelectorAll('input[name="segue"]'), peek = $('#peek');
+  function mood(m) { peek.removeAttribute('data-mood'); void peek.getBoundingClientRect(); if (m) peek.setAttribute('data-mood', m); }
+  var state, meCard, follows = false, busy = false, timers = [], lastStage = {};
+
+  function later(fn, ms) { if (reduce) fn(); else timers.push(setTimeout(fn, ms)); }
+  function say(node) { thread.appendChild(node); thread.scrollTop = thread.scrollHeight; return node; }
+  function note(text) { return el('p', 'note', text); }
+  function bubble(text) { return paragraphs(el('div', 'bubble bubble--bot'), text); }
+  function buttons(list) {
+    var box = el('div', 'btns');
+    list.forEach(function (it) {
+      var b = el('button', 'btn-msg', it.label);
+      b.type = 'button';
+      b.dataset.act = it.act;
+      box.appendChild(b);
+    });
+    return box;
+  }
+  function typing(then) {
+    var t = el('div', 'typing');
+    t.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < 3; i++) t.appendChild(document.createElement('i'));
+    say(t);
+    later(function () { t.remove(); then(); }, 750);
+  }
+  function lock(box) { box.querySelectorAll('button').forEach(function (b) { b.disabled = true; }); }
+
+  function seed() {
+    var m = L.comment(state, '@maria.exemplo', 'quero as skills').card;
+    ['send', 'tap', 'follow', 'check'].forEach(function (a) { L.act(state, m.id, a); });
+    var j = L.comment(state, '@joao.demo', 'SKILLS').card;
+    ['send', 'tap'].forEach(function (a) { L.act(state, j.id, a); });
+    var n = L.comment(state, '@ana.teste', 'skills!').card;
+    L.act(state, n.id, 'send');
+  }
+
+  function reset() {
+    timers.forEach(clearTimeout);
+    timers = []; busy = false; meCard = null; lastStage = {}; mood('');
+    state = L.createState(KEY);
+    seed();
+    thread.textContent = '';
+    input.value = KEY;
+    post(KEY, true);  // começa com o comentário feito e o botão esperando o toque
+  }
+
+  function renderPanel() {
+    var T = L.totals(state);
+    statsBox.textContent = '';
+    [['Comentários', T.total], ['DMs enviadas', T.dms], ['Aguardando follow', T.espera], ['Liberados', T.liberado]].forEach(function (s) {
+      var d = el('div', 'stat');
+      d.appendChild(el('span', '', s[0]));
+      d.appendChild(el('b', '', String(s[1])));
+      statsBox.appendChild(d);
+    });
+    board.textContent = '';
+    L.STAGES.forEach(function (stage) {
+      var col = el('section', 'col'), h = el('h4');
+      h.appendChild(el('span', '', STAGE_NAME[stage]));
+      h.appendChild(el('b', '', String(T.by[stage])));
+      col.appendChild(h);
+      var cards = state.cards.filter(function (c) { return c.stage === stage; }).sort(function (a, b) { return a.order - b.order; });
+      if (!cards.length) col.appendChild(el('p', 'col__empty', 'Ninguém aqui.'));
+      cards.forEach(function (c) {
+        var mine = c.user === ME;
+        var card = el('div', 'card' + (mine ? ' card--me' : '') + (lastStage[c.id] !== stage ? ' is-new' : ''));
+        card.appendChild(el('b', '', c.user + (mine ? ' (você)' : '')));
+        var detail = stage === 'comentou' ? 'comentou “' + c.text + '”' : stage === 'dm' ? 'DM enviada, sem toque' :
+          stage === 'espera' ? (c.tries ? 'tentou ' + c.tries + ' vez' + (c.tries > 1 ? 'es' : '') + ' sem seguir' : 'tocou, falta seguir') : 'material entregue';
+        card.appendChild(el('small', '', detail));
+        col.appendChild(card);
+        lastStage[c.id] = stage;
+      });
+      board.appendChild(col);
+    });
+    foot.textContent = (T.ok ? 'A soma das colunas confere com o total.' : 'A soma das colunas não confere.') + ' ' +
+      T.blocked + (T.blocked === 1 ? ' DM bloqueada' : ' DMs bloqueadas') + ' pela trava de duplicidade.';
+  }
+
+  function askFollow() {
+    typing(function () {
+      mood('no');
+      say(bubble(FOLLOW));
+      say(buttons([{ label: '➡️ Já estou seguindo', act: 'check' }, { label: '➡️ Seguir @' + ACC, act: 'open' }]));
+      busy = false; renderPanel();
+    });
+  }
+  function deliver() {
+    L.act(state, meCard.id, 'follow');
+    L.act(state, meCard.id, 'check');
+    renderPanel();
+    typing(function () {
+      mood('yes');
+      say(bubble(LINKS));
+      say(note('Material entregue. O bot não manda de novo.'));
+      busy = false; renderPanel();
     });
   }
 
-  /* palavra-chave */
-  const norm = (t) => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-  const kin = $('#kw-in'), knorm = $('#kw-norm'), kout = $('#kw-out');
-  const kw = () => {
-    const n = norm(kin.value);
-    const ok = n.includes('guia');
-    knorm.textContent = n || '(vazio)';
-    kout.dataset.ok = ok ? '1' : '0';
-    kout.innerHTML = ok ? '<span>O bot responde o comentário e manda a DM.</span>' : '<span>Não contém a palavra-chave. O bot ignora.</span>';
-  };
-  kin.addEventListener('input', kw);
-  $$('.chip').forEach((c) => c.addEventListener('click', () => { kin.value = c.dataset.v; kw(); kin.focus(); }));
-  kw();
+  function post(text, instant) {
+    var r = L.comment(state, ME, text);
+    if (r.type === 'ignored') {
+      say(note('Sem “' + KEY + '” no comentário, o bot não responde. O comentário fica só no post.'));
+    } else if (r.type === 'duplicate') {
+      say(note('Trava de duplicidade: esta pessoa já recebeu a DM neste post. A segunda DM foi bloqueada.'));
+    } else {
+      meCard = r.card; busy = true;
+      say(note('No post'));
+      var pub = el('div', 'pub');
+      pub.appendChild(el('p', '', 'você: ' + text));
+      pub.appendChild(el('p', '', ACC + ': Te mandei na DM ✅'));
+      say(pub);
+      var dm = function () {
+        L.act(state, meCard.id, 'send');
+        say(note('Na DM. Toque no botão para continuar.'));
+        say(bubble(GATE));
+        say(buttons([{ label: '➡️ CLICA AQUI ⬅️', act: 'tap' }]));
+        busy = false; renderPanel();
+      };
+      if (instant) dm(); else later(function () { typing(dm); }, 450);
+    }
+    renderPanel();
+  }
 
-  /* follow */
-  const segs = $$('.seg__b');
-  segs.forEach((b) => b.addEventListener('click', () => {
-    segs.forEach((o) => o.setAttribute('aria-pressed', o === b));
-    const yes = b.dataset.f === 'yes';
-    $('#dm-yes').hidden = !yes;
-    $('#dm-no').hidden = yes;
-  }));
+  composer.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var text = input.value.trim();
+    if (text && !busy) post(text, false);
+  });
 
-  /* hash (HMAC-SHA256 com chave aleatória desta página) */
-  const hin = $('#h-in'), hout = $('#h-out');
-  const hex = (buf) => [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, '0')).join('');
-  if (window.crypto && crypto.subtle) {
-    const keyP = crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    let n = 0;
-    const calc = async () => {
-      const my = ++n;
-      const key = await keyP;
-      const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(hin.value));
-      if (my === n) hout.textContent = hex(sig).slice(0, 32) + '…';
-    };
-    hin.addEventListener('input', calc);
-    calc();
-  } else hout.textContent = 'Seu navegador não oferece a API de criptografia nesta página.';
+  thread.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-act]');
+    if (!b || b.disabled || !meCard || busy) return;
+    var act = b.dataset.act, group = b.parentNode;
+    if (act === 'tap') {
+      lock(group); busy = true;
+      L.act(state, meCard.id, 'tap');
+      say(note('Você tocou no botão. O bot confere se segue @' + ACC + '.'));
+      renderPanel();
+      if (follows) deliver(); else askFollow();
+    } else if (act === 'open') {
+      b.disabled = true;
+      follows = true;
+      radios.forEach(function (r) { r.checked = r.value === 'sim'; });
+      say(note('Você seguiu @' + ACC + '. Agora toque em “Já estou seguindo”.'));
+    } else if (act === 'check') {
+      lock(group); busy = true;
+      if (follows) { deliver(); return; }
+      L.act(state, meCard.id, 'check');
+      renderPanel();
+      typing(function () {
+        mood('no');
+        say(bubble(NOT_YET));
+        say(buttons([{ label: '➡️ Já estou seguindo', act: 'check' }, { label: '➡️ Seguir @' + ACC, act: 'open' }]));
+        busy = false; renderPanel();
+      });
+    }
+  });
 
-  /* retenção */
-  const ret = $('#ret'), rv = $('#ret-v'), rb = $('.ret'), ro = $('#ret-out');
-  const rt = () => {
-    const d = +ret.value, gone = d >= 90;
-    rv.textContent = d;
-    rb.style.setProperty('--rp', (d / 120).toFixed(3));
-    rb.classList.toggle('gone', gone);
-    ro.textContent = gone ? `Com ${d} dias o registro já foi apagado.` : `Com ${d} dias o registro ainda existe. Faltam ${90 - d} para ser apagado.`;
-  };
-  ret.addEventListener('input', rt);
-  rt();
+  radios.forEach(function (r) {
+    r.addEventListener('change', function () { follows = r.checked && r.value === 'sim' ? true : (r.checked ? false : follows); });
+  });
+  $('#recomecar').addEventListener('click', function () {
+    follows = false;
+    radios.forEach(function (r) { r.checked = r.value === 'nao'; });
+    reset();
+  });
+  reset();
+
+  /* ---------- o guarda ---------- */
+  var guard = $('#guarda-btn'), guardMsg = $('#guarda-msg'), n = 0;
+  var SAYS = ['Toque no guarda: ele não deixa passar.', 'Não.', 'Ainda não segue.', 'Segue primeiro.', 'Hoje não.'];
+  guard.addEventListener('click', function () {
+    n = (n + 1) % SAYS.length;
+    guardMsg.textContent = SAYS[n];
+    guard.classList.remove('is-no');
+    void guard.offsetWidth;
+    guard.classList.add('is-no');
+  });
+
+  /* ---------- índice lateral ---------- */
+  var links = document.querySelectorAll('.index a');
+  if ('IntersectionObserver' in window && links.length) {
+    var byId = {};
+    links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        links.forEach(function (a) { a.removeAttribute('aria-current'); });
+        var a = byId[en.target.id];
+        if (a) a.setAttribute('aria-current', 'true');
+      });
+    }, { rootMargin: '-45% 0px -50% 0px' });
+    Object.keys(byId).forEach(function (id) { var s = document.getElementById(id); if (s) io.observe(s); });
+  }
 })();

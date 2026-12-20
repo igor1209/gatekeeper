@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import html
 import logging
+import re
 import secrets
 import time
 from collections import defaultdict, deque
@@ -28,6 +29,10 @@ WEAK = ("admin", "password", "senha", "123456", "12345678", "qwerty")
 COOKIE, TTL = "gk_admin", 8 * 3600
 LOOPBACK = {"127.0.0.1", "::1"}
 MAX_FORM = 4096
+MAX_CAMPAIGN_FORM = 16384
+MAX_CAMPAIGNS = 50
+TID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+MEDIA = re.compile(r"\d{5,25}")
 
 
 def _b64(b: bytes) -> str:
@@ -83,7 +88,7 @@ def _same_origin(request: Request) -> bool:
 
 _CSS = ("body{margin:0;background:#0a0a0a;color:#fff;font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}"
         "main{width:min(720px,92vw);padding:24px 0}h1{font-size:28px;margin:0 0 16px}"
-        "input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #333;background:#161616;color:#fff;width:100%;box-sizing:border-box;margin:6px 0 14px}"
+        "input,button,textarea,select{font:inherit;padding:12px;border-radius:10px;border:1px solid #333;background:#161616;color:#fff;width:100%;box-sizing:border-box;margin:6px 0 14px}"
         "button{background:#fff;color:#000;font-weight:700;cursor:pointer;width:auto;padding:12px 22px}"
         "table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #222}"
         ".cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0}"
@@ -91,6 +96,8 @@ _CSS = ("body{margin:0;background:#0a0a0a;color:#fff;font:16px/1.5 system-ui,san
         ".err{color:#ff8a8a}.dim{color:#9a9a9a}.ok{color:#7ddc9a}"
         ".tenant{background:#161616;border:1px solid #222;border-radius:12px;padding:14px;margin:12px 0}"
         ".tenant form{display:inline-block;margin:6px 8px 0 0}.tenant button,.tenant input{margin:0}.tenant input{width:auto}"
+        "a{color:#9ecbff}a.b{display:inline-block;background:#fff;color:#000;font-weight:700;padding:10px 18px;border-radius:10px;text-decoration:none;margin:6px 8px 0 0}"
+        "label{display:block}input[type=checkbox]{width:auto;margin:0 8px 0 0}textarea{min-height:110px}"
         "code{word-break:break-all;display:block;background:#161616;border:1px solid #333;border-radius:10px;padding:12px;margin:12px 0}")
 
 CONN = {"ok": ("ok", "Conectado"), "reconnect": ("err", "Precisa reconectar")}
@@ -180,8 +187,8 @@ def add_admin_routes(app: FastAPI, st) -> None:
             return _page("<h1>Origem inválida</h1>", 403)
         return None
 
-    async def form_of(request: Request) -> dict | None:
-        raw = await read_capped(request, MAX_FORM)
+    async def form_of(request: Request, cap: int = MAX_FORM) -> dict | None:
+        raw = await read_capped(request, cap)
         if raw is None:
             return None
         return {k: v[0] for k, v in parse_qs(raw.decode("utf-8", "replace")).items()}
@@ -210,6 +217,7 @@ def add_admin_routes(app: FastAPI, st) -> None:
             f"<div class=tenant><b>{html.escape(t.name)}</b> <span class=dim>{tid}</span>"
             f"{' <span class=err>pausado</span>' if paused else ''}<br><span class={cls}>{label}</span>{who}"
             f"<br><span class=dim>{n[0]} comentários · {n[1]} DMs · {n[2]} entregues · {n[3]} erros</span><br>"
+            f"<a class=b href=/admin/clientes/{tid}>Campanhas ({len(st.db.campaigns(t.id))})</a>"
             f"<form method=post action=/admin/tenants/link><input type=hidden name=tenant_id value={tid}><button>Gerar link de conexão</button></form>"
             f"<form method=post action=/admin/tenants/{flip}><input type=hidden name=tenant_id value={tid}>"
             f"<button>{'Reativar' if paused else 'Pausar'}</button></form>"
@@ -280,6 +288,119 @@ def add_admin_routes(app: FastAPI, st) -> None:
         refresh_cache(t.id)
         log.info("operador apagou os dados do cliente %s", t.id)
         return RedirectResponse("/admin", 303)
+
+
+    def clean(v: str, cap: int) -> str:
+        return " ".join((v or "").split())[:cap]
+
+    def campaign_config(form: dict, account) -> dict:
+        """Formulário simples do operador -> configuração de campanha. ValueError com texto para o operador."""
+        keyword = clean(form.get("keyword", ""), 40)
+        if not keyword:
+            raise ValueError("Informe a palavra-chave.")
+        msg = (form.get("message") or "").strip()
+        lines = [ln.strip() for ln in (form.get("links") or "").splitlines() if ln.strip()]
+        if len(lines) > 10:
+            raise ValueError("No máximo 10 links.")
+        if "{" in msg or "}" in msg:
+            raise ValueError("Não use { nem } na mensagem.")
+        if not msg and not lines:
+            raise ValueError("Escreva a mensagem ou informe ao menos um link.")
+        cfg = {"name": clean(form.get("name", ""), MAX_NAME) or keyword, "keyword": keyword, "links": lines,
+               "public_reply": clean(form.get("public_reply", ""), 300) or "Te mandei na DM ✅", "gate": form.get("gate") == "on"}
+        if cfg["gate"]:
+            if account is None or not account.username:
+                raise ValueError("Para usar a trava de seguidores, conecte o Instagram do cliente primeiro.")
+            cfg["account"] = account.username
+            plain = "\n\n".join(f"➡️ {t.strip()}\n{u.strip()}" for t, _, u in (ln.partition(": ") for ln in lines))
+            if msg:
+                cfg["final_message"] = msg + (f"\n\n{plain}" if plain else "")
+        else:
+            cfg["dm_text"] = msg + ("\n\n{links}" if lines and msg else "{links}" if lines else "")
+        return cfg
+
+    def campaign_page(t, msg: str = "", status: int = 200):
+        acc = st.db.get_account(t.id)
+        rows = "".join(
+            f"<tr><td>{html.escape(c.name)}</td><td class=dim>{html.escape(m)}</td><td>{html.escape(c.keyword)}</td>"
+            f"<td>{'sim' if c.gate else 'não'}</td><td><form method=post action=/admin/campaigns/delete>"
+            f"<input type=hidden name=tenant_id value={html.escape(t.id)}><input type=hidden name=media_id value={html.escape(m)}>"
+            f"<button>Apagar</button></form></td></tr>" for m, c in st.db.campaigns(t.id).items())
+        posts, note = [], ""
+        reg = getattr(st, "registry", None)
+        if acc is not None and acc.status == "ok" and reg is not None and getattr(s, "connect_enabled", False):
+            client = reg.meta_for(acc)
+            try:
+                posts = client.list_media() if client is not None else []
+            except Exception as exc:  # noqa: BLE001 - qualquer falha da Meta vira aviso, nunca erro 500
+                log.warning("lista de posts do cliente %s falhou: %s", t.id, type(exc).__name__)
+            if not posts:
+                note = "<p class=dim>Não consegui listar os posts agora. Cole o número do post no campo abaixo.</p>"
+        if posts:
+            options = "".join(f"<option value={html.escape(p['id'])}>{html.escape(p['timestamp'])} · {html.escape(p['caption'] or p['type'])}</option>"
+                              for p in posts)
+            pick = f"<label>Post<select name=media_id required>{options}</select></label>"
+        else:
+            pick = "<label>Número do post<input name=media_id inputmode=numeric pattern=[0-9]{5,25} required></label>"
+        err = f"<p class=err>{html.escape(msg)}</p>" if msg else ""
+        body = (f"<h1>Campanhas de {html.escape(t.name)}</h1><p><a href=/admin>Voltar</a></p>{err}"
+                f"<div style=overflow-x:auto><table><tr><th>Nome</th><th>Post</th><th>Palavra</th><th>Trava</th><th></th></tr>{rows}</table></div>"
+                f"{note}<h2>Nova campanha</h2><form method=post action=/admin/campaigns/save>"
+                f"<input type=hidden name=tenant_id value={html.escape(t.id)}>{pick}"
+                "<label>Nome<input name=name maxlength=60></label>"
+                "<label>Palavra-chave<input name=keyword maxlength=40 required></label>"
+                "<label>Resposta pública no comentário<input name=public_reply maxlength=300 placeholder='Te mandei na DM ✅'></label>"
+                "<label>Mensagem entregue<textarea name=message maxlength=3000></textarea></label>"
+                "<label>Links, um por linha (Título: https://…)<textarea name=links maxlength=2000></textarea></label>"
+                "<label><input type=checkbox name=gate checked>Só entrega para quem segue a conta</label>"
+                "<button>Salvar campanha</button></form>")
+        return _page(body, status)
+
+    def tenant_by_path(tid: str):
+        return st.db.get_tenant(tid) if TID.fullmatch(tid) and tid != DEFAULT_TENANT else None
+
+    @app.get("/admin/clientes/{tid}")
+    def campaigns_page(tid: str, request: Request):
+        if not logged(request):
+            return RedirectResponse("/admin/login", 303)
+        t = tenant_by_path(tid)
+        if t is None:
+            return _page("<h1>Cliente não encontrado</h1><p><a href=/admin>Voltar</a></p>", 404)
+        return campaign_page(t)
+
+    @app.post("/admin/campaigns/save")
+    async def campaign_save(request: Request):
+        if (r := gate(request)) is not None:
+            return r
+        form = await form_of(request, MAX_CAMPAIGN_FORM)
+        t = tenant_of(form or {})
+        if form is None or t is None:
+            return _page("<h1>Pedido inválido</h1><p><a href=/admin>Voltar</a></p>", 400)
+        media_id = form.get("media_id", "").strip()
+        try:
+            if not MEDIA.fullmatch(media_id):
+                raise ValueError("Número de post inválido.")
+            if media_id not in st.db.campaigns(t.id) and len(st.db.campaigns(t.id)) >= MAX_CAMPAIGNS:
+                raise ValueError(f"No máximo {MAX_CAMPAIGNS} campanhas por cliente.")
+            st.db.save_campaign(t.id, media_id, campaign_config(form, st.db.get_account(t.id)))
+        except ValueError as exc:
+            return campaign_page(t, str(exc), 400)
+        refresh_cache(t.id)
+        log.info("operador salvou campanha do cliente %s", t.id)
+        return RedirectResponse(f"/admin/clientes/{t.id}", 303)
+
+    @app.post("/admin/campaigns/delete")
+    async def campaign_delete(request: Request):
+        if (r := gate(request)) is not None:
+            return r
+        form = await form_of(request) or {}
+        t = tenant_of(form)
+        if t is None or not MEDIA.fullmatch(form.get("media_id", "")):
+            return _page("<h1>Pedido inválido</h1><p><a href=/admin>Voltar</a></p>", 400)
+        st.db.delete_campaign(t.id, form["media_id"])
+        refresh_cache(t.id)
+        log.info("operador apagou campanha do cliente %s", t.id)
+        return RedirectResponse(f"/admin/clientes/{t.id}", 303)
 
     @app.get("/admin")
     def panel(request: Request):

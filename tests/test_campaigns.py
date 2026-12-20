@@ -1,0 +1,134 @@
+import base64
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import vault
+from app.config import Settings
+from app.db import Database
+from app.main import State, create_app
+from app.posts import PostConfig, check_texts
+from app.tenancy import Registry
+
+SECRET = "segredo-teste"
+OK = {"origin": "http://testserver"}
+KEY = base64.b64encode(b"k" * 32).decode()
+MEDIA = "123456789012"
+
+
+def setup(connect=False, posts=None):
+    kw = {"token_enc_key": KEY, "ig_app_id": "app", "public_base_url": "https://gk.example"} if connect else {}
+    s = Settings("IG", "tok", SECRET, "vt", app_env="dev", **kw)
+    st = State(s, Database(":memory:"), object(), {})
+    if posts is not None:
+        class Fake:
+            def list_media(self, limit=12):
+                return posts
+        st.registry = Registry(st, meta_factory=lambda *_: Fake())
+    c = TestClient(create_app(st), client=("127.0.0.1", 5000), follow_redirects=False)
+    c.post("/admin/login", content="username=admin&password=admin", headers=OK)
+    tid = st.db.create_tenant("Cliente A")
+    st.db.upsert_account(tid, "IGA", "conta_a", "blob", "2030-01-01T00:00:00+00:00")
+    return st, c, tid
+
+
+def save(c, tid, **kw):
+    form = {"tenant_id": tid, "media_id": MEDIA, "keyword": "guia", "message": "Aqui vai o guia",
+            "links": "Guia: https://exemplo.com/g", **kw}
+    return c.post("/admin/campaigns/save", content="&".join(f"{k}={v}" for k, v in form.items()), headers=OK)
+
+
+def test_save_with_gate_builds_campaign_for_that_tenant_only():
+    st, c, tid = setup()
+    other = st.db.create_tenant("Cliente B")
+    r = save(c, tid, gate="on", name="Guia+do+post")
+    assert r.status_code == 303
+    cfg = st.db.campaigns(tid)[MEDIA]
+    assert cfg.gate and cfg.account == "conta_a" and cfg.keyword == "guia" and cfg.name == "Guia do post"
+    assert "https://exemplo.com/g" in cfg.links_message() and cfg.public_reply.startswith("Te mandei")
+    assert st.db.campaigns(other) == {}  # isolamento: a campanha é só deste cliente
+
+
+def test_save_without_gate_uses_dm_text():
+    st, c, tid = setup()
+    assert save(c, tid).status_code == 303
+    cfg = st.db.campaigns(tid)[MEDIA]
+    assert not cfg.gate and "https://exemplo.com/g" in cfg.render_dm() and "Aqui vai o guia" in cfg.render_dm()
+
+
+@pytest.mark.parametrize("kw,err", [
+    ({"message": "oi+{x}"}, "Não use"),
+    ({"message": "oi+{x}", "gate": "on"}, "Não use"),
+    ({"links": "Guia: http://exemplo.com/g"}, "link não permitido"),
+    ({"keyword": ""}, "palavra-chave"),
+    ({"media_id": "abc"}, "post inválido"),
+    ({"message": "", "links": ""}, "mensagem"),
+    ({"message": "a" * 5000, "gate": "on"}, "passa de"),
+    ({"links": "%0A".join(f"T{i}: https://e.com/{i}" for i in range(11))}, "No máximo 10"),
+])
+def test_invalid_campaigns_are_refused_with_a_message(kw, err):
+    st, c, tid = setup()
+    r = save(c, tid, **kw)
+    assert r.status_code == 400 and err in r.text and st.db.campaigns(tid) == {}
+
+
+def test_gate_needs_a_connected_account():
+    st, c, _tid = setup()
+    bare = st.db.create_tenant("Sem conta")
+    r = save(c, bare, gate="on")
+    assert r.status_code == 400 and "conecte o Instagram" in r.text
+
+
+def test_routes_need_login_origin_and_a_real_tenant():
+    st, c, tid = setup()
+    anon = TestClient(c.app, client=("127.0.0.1", 5000), follow_redirects=False)
+    assert anon.post("/admin/campaigns/save", content=f"tenant_id={tid}", headers=OK).status_code == 303
+    assert anon.get(f"/admin/clientes/{tid}").status_code == 303
+    assert c.post("/admin/campaigns/save", content=f"tenant_id={tid}", headers={"origin": "http://evil.example"}).status_code == 403
+    for bad in ("own", "nao-existe", "x" * 80, "a/b"):
+        assert save(c, bad).status_code == 400
+        assert c.get(f"/admin/clientes/{bad}").status_code == 404
+    assert st.db.campaigns(tid) == {}
+
+
+def test_delete_campaign():
+    st, c, tid = setup()
+    save(c, tid)
+    assert MEDIA in st.db.campaigns(tid)
+    r = c.post("/admin/campaigns/delete", content=f"tenant_id={tid}&media_id={MEDIA}", headers=OK)
+    assert r.status_code == 303 and st.db.campaigns(tid) == {}
+    assert c.post("/admin/campaigns/delete", content=f"tenant_id={tid}&media_id=../x", headers=OK).status_code == 400
+
+
+def test_page_lists_posts_from_the_instagram_account_and_escapes_them():
+    posts = [{"id": MEDIA, "caption": "<script>alert(1)</script>", "timestamp": "2026-12-20", "type": "IMAGE"}]
+    st, c, tid = setup(connect=True, posts=posts)
+    st.db.upsert_account(tid, "IGA", "conta_a", vault.encrypt(vault.load_key(KEY), "TOK", vault.aad_for(tid, "IGA")),
+                         "2030-01-01T00:00:00+00:00")
+    page = c.get(f"/admin/clientes/{tid}").text
+    assert f"<option value={MEDIA}>" in page and "<script>" not in page and "&lt;script&gt;" in page
+
+
+def test_page_falls_back_to_manual_number_when_meta_fails():
+    st, c, tid = setup(connect=True, posts=[])
+    st.db.upsert_account(tid, "IGA", "conta_a", vault.encrypt(vault.load_key(KEY), "TOK", vault.aad_for(tid, "IGA")),
+                         "2030-01-01T00:00:00+00:00")
+    page = c.get(f"/admin/clientes/{tid}").text
+    assert "Número do post" in page and "Cole o número" in page
+
+
+def test_text_rules():
+    base = {"name": "n", "media_id": "1", "keyword": "k", "public_reply": ""}
+    with pytest.raises(ValueError, match="@ da conta"):
+        check_texts(PostConfig(**base, account="a/b"))
+    with pytest.raises(ValueError, match="fuso"):
+        check_texts(PostConfig(**base, active_until="2030-01-01T00:00:00"))
+    with pytest.raises(ValueError, match="gate_button"):
+        check_texts(PostConfig(**base, gate_button="x" * 21))
+    check_texts(PostConfig(**base, account="conta", active_until="2030-01-01T00:00:00-03:00"))
+
+
+def test_follow_button_falls_back_when_the_account_is_long():
+    p = PostConfig(name="n", media_id="1", keyword="k", public_reply="", account="a" * 30)
+    assert p.follow_title() == "➡️ Seguir a conta"
+    assert PostConfig(name="n", media_id="1", keyword="k", public_reply="", account="igorswrv").follow_title() == "➡️ Seguir @igorswrv"

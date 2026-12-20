@@ -73,9 +73,9 @@ class MetaClient:
         return graph_json(lambda: self._http.post(
             f"{self._s.graph_base}/{path}", json=body, params=self._params(), headers=self._headers()))
 
-    def _get(self, path: str, fields: str) -> dict:
+    def _get(self, path: str, fields: str, extra: dict | None = None) -> dict:
         return graph_json(lambda: self._http.get(
-            f"{self._s.graph_base}/{path}", params=self._params({"fields": fields}), headers=self._headers()))
+            f"{self._s.graph_base}/{path}", params=self._params({"fields": fields, **(extra or {})}), headers=self._headers()))
 
     # --- private reply (1ª mensagem, ligada ao comentário; até 7 dias) ---
     def private_reply(self, comment_id: str, text: str) -> dict:
@@ -102,6 +102,16 @@ class MetaClient:
             return datetime.strptime(self._get(media_id, "timestamp")["timestamp"], "%Y-%m-%dT%H:%M:%S%z")
         except (KeyError, TypeError, ValueError):
             raise MetaError("timestamp ausente ou inválido") from None
+
+    def list_media(self, limit: int = 12) -> list[dict]:
+        """Últimos posts da conta, para o operador escolher a campanha. Só id, legenda curta, data e link."""
+        data = self._get(f"{self._ig_id}/media", "id,caption,media_type,permalink,timestamp", {"limit": limit}).get("data")
+        out = []
+        for m in data if isinstance(data, list) else []:
+            if isinstance(m, dict) and str(m.get("id", "")).isdigit():
+                out.append({"id": str(m["id"]), "caption": " ".join(str(m.get("caption") or "").split())[:80],
+                            "timestamp": str(m.get("timestamp") or "")[:10], "type": str(m.get("media_type") or "")})
+        return out
 
     def reply_to_comment(self, comment_id: str, text: str) -> dict:
         return self._post(f"{comment_id}/replies", {"message": text})

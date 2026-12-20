@@ -46,6 +46,11 @@ class PostConfig:
     def fmt(self, text: str) -> str:
         return text.format(account=self.account)
 
+    def follow_title(self) -> str:
+        """Título do botão de seguir; @ longo estoura os 20 caracteres da Meta, então cai num texto fixo."""
+        t = self.fmt(self.follow_button)
+        return t if len(t) <= BUTTON_MAX else "➡️ Seguir a conta"
+
     def link_buttons(self) -> list[tuple[str, str]]:
         out = []
         for item in self.links:
@@ -80,9 +85,43 @@ def split_message(text: str, limit: int = 900) -> list[str]:
     return chunks
 
 
+_FORMATTED = ("dm_text", "follow_text", "not_following_text", "follow_button")  # passam por str.format
+_LIMITS = {"public_reply": 300, "gate_text": 1000, "follow_text": 1000, "not_following_text": 1000, "links_text": 1000,
+           "links_more_text": 1000, "dm_text": 1000, "final_message": 4000}  # bytes; a Meta aceita 1000 por mensagem
+BUTTON_MAX = 20  # caracteres no título de um botão
+_TEXT_FIELDS = tuple(_LIMITS) + ("gate_button", "follow_check_button", "follow_button")
+
+
+def check_texts(cfg: PostConfig) -> None:
+    """Texto de campanha vem de gente: só {account} e {links}, tamanhos da Meta, @ válido, datas com fuso."""
+    if cfg.account and not re.fullmatch(r"[A-Za-z0-9._]{1,30}", cfg.account):
+        raise ValueError(f"post {cfg.name}: @ da conta inválido")
+    for name in _FORMATTED:
+        try:
+            getattr(cfg, name).format(account=cfg.account or "conta", links="x")
+        except (KeyError, IndexError, ValueError, AttributeError):
+            raise ValueError(f"post {cfg.name}: {name} só aceita os marcadores {{account}} e {{links}}") from None
+    for name, cap in _LIMITS.items():
+        if len(getattr(cfg, name).encode()) > cap:
+            raise ValueError(f"post {cfg.name}: {name} passa de {cap} bytes")
+    for name in ("gate_button", "follow_check_button"):
+        if len(getattr(cfg, name)) > BUTTON_MAX:
+            raise ValueError(f"post {cfg.name}: {name} passa de {BUTTON_MAX} caracteres")
+    for name in ("only_posts_after", "active_until"):
+        v = getattr(cfg, name)
+        if v:
+            try:
+                ok = datetime.fromisoformat(v).tzinfo is not None
+            except ValueError:
+                ok = False
+            if not ok:
+                raise ValueError(f"post {cfg.name}: {name} precisa de data ISO com fuso")
+
+
 def check_urls(cfg: PostConfig, allowed: list[str]) -> None:
     """Todo link enviado precisa ser https e, se houver allowlist, de um domínio permitido."""
-    urls = [u for _, u in cfg.link_buttons()] + re.findall(r"https?://\S+", cfg.final_message + cfg.dm_text + cfg.links_text)
+    every_text = " ".join(getattr(cfg, n) for n in _TEXT_FIELDS)
+    urls = [u for _, u in cfg.link_buttons()] + re.findall(r"https?://\S+", every_text)
     for u in urls:
         p = urlparse(u)
         host = p.hostname or ""
@@ -100,6 +139,7 @@ def load_posts(path: str) -> dict[str, PostConfig]:
         item["media_id"] = str(item["media_id"])
         item["links"] = list(item.get("links", []))
         cfg = PostConfig(**item)
+        check_texts(cfg)
         check_urls(cfg, allowed)
         posts[cfg.media_id] = cfg
     return posts

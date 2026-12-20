@@ -189,7 +189,7 @@ def handle_postback(pb: Postback, st: State, ctx: TenantCtx | None = None) -> No
             text = post.follow_text if action == "get" else post.not_following_text
             meta.send_buttons(pb.user_id, post.fmt(text), [
                 postback_button(post.follow_check_button, f"chk:{media_id}"),
-                url_button(post.fmt(post.follow_button), f"https://instagram.com/{post.account}"),
+                url_button(post.follow_title(), f"https://instagram.com/{post.account}"),
             ])
             log.info("follow pendente para user %s (post %s)", st.db.tag(pb.user_id, tid), media_id)
     except MetaError as exc:
@@ -215,8 +215,10 @@ def build_state(settings: Settings) -> State:
 
 
 def create_app(state: State | None = None) -> FastAPI:
-    app = FastAPI(title="Comment-to-DM bot")
+    app = FastAPI(title="Comment-to-DM bot", docs_url=None, redoc_url=None, openapi_url=None)  # sem /docs nem /openapi.json
     app.state.bot = state or build_state(load_settings())
+    from .hardening import add_hardening
+    add_hardening(app, [h.strip() for h in app.state.bot.settings.allowed_hosts.split(",")])
 
     @app.get("/health")
     def health():
