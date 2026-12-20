@@ -373,6 +373,18 @@ class Database:
                 log.error("campanha inválida ignorada: cliente %s, post %s", tenant_id, media_id)
         return out
 
+    def set_campaign_paused(self, tenant_id: str, media_id: str, paused: bool) -> bool:
+        """Pausa ou retoma. False se a campanha não existe (do cliente certo)."""
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT config FROM campaigns WHERE tenant_id=? AND media_id=?", (tenant_id, media_id)).fetchone()
+            if row is None:
+                return False
+            cfg = json.loads(row[0])
+            cfg["paused"] = paused
+            self._conn.execute("UPDATE campaigns SET config=?, updated_at=? WHERE tenant_id=? AND media_id=?",
+                               (json.dumps(cfg, ensure_ascii=False), _now(), tenant_id, media_id))
+            return True
+
     def delete_campaign(self, tenant_id: str, media_id: str) -> None:
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM campaigns WHERE tenant_id=? AND media_id=?", (tenant_id, media_id))

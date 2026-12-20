@@ -110,7 +110,7 @@ def handle_comment(c: Comment, st: State, ctx: TenantCtx | None = None) -> None:
         return
     if not contains_keyword(c.text, post.keyword):
         return
-    if post.expired():
+    if post.inactive():
         log.info("ignorado: campanha %s encerrada", post.name)
         return
     if not st.can_send(tid):

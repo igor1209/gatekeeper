@@ -34,10 +34,14 @@ class PostConfig:
     only_posts_after: str = ""  # ISO 8601 com fuso; só vale p/ posts publicados depois (use com media_id "*")
     final_message: str = ""  # texto final verbatim; se preenchido, substitui links_text + links
     active_until: str = ""  # ISO 8601 com fuso; depois disso novos comentários são ignorados
+    paused: bool = False  # pausada pelo cliente ou operador: novos comentários são ignorados
     links_mode: str = "text"  # "text" = tudo em 1 mensagem; "buttons" = botões (máx. 3 por mensagem)
 
     def expired(self) -> bool:
         return bool(self.active_until) and datetime.now(UTC) > datetime.fromisoformat(self.active_until)
+
+    def inactive(self) -> bool:
+        return self.paused or self.expired()
 
     def render_dm(self) -> str:
         numbered = "\n".join(f"{i}. {link}" for i, link in enumerate(self.links, 1))

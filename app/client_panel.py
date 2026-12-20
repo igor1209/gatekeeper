@@ -12,7 +12,7 @@ import time
 from urllib.parse import parse_qs, quote
 
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 
 from . import admin_ui as ui
 from . import campaign_form as cf
@@ -118,7 +118,7 @@ def add_client_routes(app: FastAPI, st) -> None:
         acc, camps = st.db.get_account(t.id), st.db.campaigns(t.id)
         if acc and acc.status == "ok":
             conn = (f"<section class=card><h2>Instagram</h2><p class=lead>Conectado como <b>@{html.escape(acc.username or '')}</b>.</p>"
-                    "<a class='btn' href=/painel/campanhas>Criar campanha</a></section>")
+                    "<a class='btn solid' href=/painel/campanhas/nova>Nova campanha</a></section>")
         else:
             can = getattr(s, "connect_enabled", False)
             btn = ("<form method=post action=/painel/conectar><button class=solid>Conectar Instagram</button></form>" if can
@@ -145,15 +145,37 @@ def add_client_routes(app: FastAPI, st) -> None:
         return RedirectResponse(f"/connect/start?t={quote(token, safe='')}", 303)
 
     # ---- campanhas
-    def camp_page(t, msg: str = "", status: int = 200):
-        head = ("<div class=head><div><h1>Campanhas</h1><p>Cada campanha liga uma palavra-chave a um post e define o que a pessoa recebe.</p></div></div>")
-        body = cf.block(st, t, msg=msg, save_url="/painel/campanhas/salvar", delete_url="/painel/campanhas/apagar", back_url="/painel")
-        return view(t, head + body, "camp", status)
+    URLS = {"list": "/painel/campanhas", "new": "/painel/campanhas/nova", "save": "/painel/campanhas/salvar",
+            "delete": "/painel/campanhas/apagar", "pause": "/painel/campanhas/pausar", "export": "/painel/exportar.csv"}
+
+    def list_view(t, q: str = "", estado: str = "", msg: str = "", status: int = 200):
+        head = ("<div class=head><div><h1>Campanhas</h1><p>Cada campanha liga uma palavra-chave a um post.</p></div></div>")
+        return view(t, head + cf.list_page(st, t, urls=URLS, q=q[:80], estado=estado, msg=msg), "camp", status)
+
+    def form_view(t, msg: str = "", values: dict | None = None, edit: bool = False, status: int = 200):
+        title = "Editar campanha" if edit else "Nova campanha"
+        head = (f"<div><p class=crumb><a href=/painel/campanhas>Campanhas</a> / {title}</p>"
+                f"<div class=head><div><h1>{title}</h1></div></div></div>")
+        return view(t, head + cf.form_page(st, t, urls=URLS, msg=msg, values=values, edit=edit), "camp", status)
 
     @app.get("/painel/campanhas")
-    def camps(request: Request):
+    def camps(request: Request, q: str = "", estado: str = ""):
         t, deny = gate(request)
-        return deny if deny is not None else camp_page(t)
+        return deny if deny is not None else list_view(t, q, estado)
+
+    @app.get("/painel/campanhas/nova")
+    def camp_new(request: Request, editar: str = "", duplicar: str = ""):
+        t, deny = gate(request)
+        if deny is not None:
+            return deny
+        src = editar or duplicar
+        cfg = st.db.campaigns(t.id).get(src) if cf.MEDIA.fullmatch(src) else None  # só campanhas deste cliente
+        if not src or cfg is None:
+            return form_view(t)
+        values = cf.form_values(cfg)
+        if duplicar:
+            values["media_id"], values["name"] = "", (values["name"] + " (cópia)").strip()
+        return form_view(t, values=values, edit=bool(editar))
 
     @app.post("/painel/campanhas/salvar")
     async def camp_save(request: Request):
@@ -166,9 +188,21 @@ def add_client_routes(app: FastAPI, st) -> None:
         try:
             cf.save_from_form(st, t.id, form)  # t.id vem da sessão; tenant_id do formulário é ignorado
         except ValueError as exc:
-            return camp_page(t, str(exc), 400)
+            keep = dict(form, gate=form.get("gate") == "on")
+            return form_view(t, str(exc), keep, edit=bool(form.get("edit")), status=400)
         registry_refresh(t.id)
         log.info("cliente %s salvou campanha", t.id)
+        return RedirectResponse("/painel/campanhas", 303)
+
+    @app.post("/painel/campanhas/pausar")
+    async def camp_pause(request: Request):
+        t, deny = gate(request)
+        if deny is not None:
+            return deny
+        form = await form_of(request) or {}
+        if not cf.MEDIA.fullmatch(form.get("media_id", "")) or not st.db.set_campaign_paused(t.id, form["media_id"], form.get("paused") == "1"):
+            return list_view(t, msg="Campanha não encontrada.", status=404)
+        registry_refresh(t.id)
         return RedirectResponse("/painel/campanhas", 303)
 
     @app.post("/painel/campanhas/apagar")
@@ -178,11 +212,19 @@ def add_client_routes(app: FastAPI, st) -> None:
             return deny
         form = await form_of(request) or {}
         if not cf.MEDIA.fullmatch(form.get("media_id", "")):
-            return camp_page(t, "Pedido inválido.", 400)
+            return list_view(t, msg="Pedido inválido.", status=400)
         st.db.delete_campaign(t.id, form["media_id"])
         registry_refresh(t.id)
         log.info("cliente %s apagou campanha", t.id)
         return RedirectResponse("/painel/campanhas", 303)
+
+    @app.get("/painel/exportar.csv")
+    def export(request: Request):
+        t, deny = gate(request)
+        if deny is not None:
+            return deny
+        return Response(cf.export_csv(st, t.id), media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": "attachment; filename=campanhas.csv", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     # ---- conta
     @app.get("/painel/conta")

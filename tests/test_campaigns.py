@@ -105,7 +105,7 @@ def test_page_lists_posts_from_the_instagram_account_and_escapes_them():
     st, c, tid = setup(connect=True, posts=posts)
     st.db.upsert_account(tid, "IGA", "conta_a", vault.encrypt(vault.load_key(KEY), "TOK", vault.aad_for(tid, "IGA")),
                          "2030-01-01T00:00:00+00:00")
-    page = c.get(f"/admin/clientes/{tid}").text
+    page = c.get(f"/admin/clientes/{tid}/campanhas/nova").text
     assert f"<option value={MEDIA}>" in page and "<script>" not in page and "&lt;script&gt;" in page
 
 
@@ -113,7 +113,7 @@ def test_page_falls_back_to_manual_number_when_meta_fails():
     st, c, tid = setup(connect=True, posts=[])
     st.db.upsert_account(tid, "IGA", "conta_a", vault.encrypt(vault.load_key(KEY), "TOK", vault.aad_for(tid, "IGA")),
                          "2030-01-01T00:00:00+00:00")
-    page = c.get(f"/admin/clientes/{tid}").text
+    page = c.get(f"/admin/clientes/{tid}/campanhas/nova").text
     assert "Número do post" in page and "Cole o número" in page
 
 
@@ -132,3 +132,16 @@ def test_follow_button_falls_back_when_the_account_is_long():
     p = PostConfig(name="n", media_id="1", keyword="k", public_reply="", account="a" * 30)
     assert p.follow_title() == "➡️ Seguir a conta"
     assert PostConfig(name="n", media_id="1", keyword="k", public_reply="", account="igorswrv").follow_title() == "➡️ Seguir @igorswrv"
+
+
+def test_operator_can_pause_and_open_edit_form_for_a_client():
+    st, c, tid = setup()
+    other = st.db.create_tenant("Cliente B")
+    assert save(c, tid).status_code == 303
+    assert c.post("/admin/campaigns/pause", content=f"tenant_id={tid}&media_id={MEDIA}&paused=1", headers=OK).status_code == 303
+    assert st.db.campaigns(tid)[MEDIA].paused
+    assert c.post("/admin/campaigns/pause", content=f"tenant_id={other}&media_id={MEDIA}&paused=1", headers=OK).status_code == 404
+    assert c.post("/admin/campaigns/pause", content=f"tenant_id={tid}&media_id=../x&paused=1", headers=OK).status_code == 400
+    page = c.get(f"/admin/clientes/{tid}/campanhas/nova?editar={MEDIA}").text
+    assert "Editar campanha" in page and "value=guia" in page.replace("'", "")
+    assert "pausada" in c.get(f"/admin/clientes/{tid}").text

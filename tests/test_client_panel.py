@@ -233,3 +233,88 @@ def test_pages_have_security_headers(path):
     r = c.get(path)
     assert r.headers["cache-control"] == "no-store" and r.headers["x-frame-options"] == "DENY"
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"] and "script" not in r.headers["content-security-policy"]
+
+
+def camp(st, tid, media, **kw):
+    cfg = {"name": f"Camp {media[:3]}", "keyword": "guia", "links": ["Guia: https://exemplo.com/g"], "gate": False,
+           "dm_text": "Oi\n\n{links}", "public_reply": "ok", **kw}
+    st.db.save_campaign(tid, media, cfg)
+
+
+def test_pause_resume_changes_state_and_only_for_own_campaign():
+    st, app = make()
+    a, b = seed(st, "Loja A"), seed(st, "Loja B")
+    camp(st, a, M1)
+    camp(st, b, M2)
+    c = enter(app, st, a)
+    assert post(c, "/painel/campanhas/pausar", media_id=M1, paused="1").status_code == 303
+    assert st.db.campaigns(a)[M1].paused and st.db.campaigns(a)[M1].inactive()
+    assert "pausada" in c.get("/painel/campanhas").text
+    assert post(c, "/painel/campanhas/pausar", media_id=M1, paused="0").status_code == 303 and not st.db.campaigns(a)[M1].paused
+    assert post(c, "/painel/campanhas/pausar", media_id=M2, paused="1").status_code == 404  # campanha do B
+    assert not st.db.campaigns(b)[M2].paused
+
+
+def test_edit_and_duplicate_prefill_from_own_campaign_only():
+    st, app = make()
+    a, b = seed(st, "Loja A"), seed(st, "Loja B")
+    camp(st, a, M1, name="Guia do post", keyword="guia")
+    camp(st, b, M2, name="Segredo do B", keyword="segredo")
+    c = enter(app, st, a)
+    edit = c.get("/painel/campanhas/nova", params={"editar": M1}).text
+    assert "Editar campanha" in edit and "value='Guia do post'" in edit and "name=edit value=1" in edit and M1 in edit
+    dup = c.get("/painel/campanhas/nova", params={"duplicar": M1}).text
+    assert "Nova campanha" in dup and "Guia do post (cópia)" in dup and "name=edit" not in dup
+    other = c.get("/painel/campanhas/nova", params={"editar": M2}).text
+    assert "Segredo do B" not in other and "segredo" not in other.lower().replace("segredo-teste", "")
+
+
+def test_edit_roundtrip_keeps_message_and_links():
+    st, app = make()
+    tid = seed(st, "Loja A")
+    c = enter(app, st, tid)
+    post(c, "/painel/campanhas/salvar", media_id=M1, keyword="guia", message="Texto base", links="Guia: https://exemplo.com/g", gate="on", name="Meu guia")
+    page = c.get("/painel/campanhas/nova", params={"editar": M1}).text
+    assert ">Texto base</textarea>" in page and ">Guia: https://exemplo.com/g</textarea>" in page
+    assert post(c, "/painel/campanhas/salvar", media_id=M1, edit="1", keyword="guia2", message="Texto base", links="Guia: https://exemplo.com/g", gate="on").status_code == 303
+    assert len(st.db.campaigns(tid)) == 1 and st.db.campaigns(tid)[M1].keyword == "guia2"
+
+
+def test_save_error_keeps_what_was_typed():
+    st, app = make()
+    c = enter(app, st, seed(st, "Loja A"))
+    r = post(c, "/painel/campanhas/salvar", media_id=M1, keyword="meu-texto", message="{x}")
+    assert r.status_code == 400 and "Não use" in r.text and "value='meu-texto'" in r.text
+
+
+def test_search_and_state_filter_on_campaign_list():
+    st, app = make()
+    tid = seed(st, "Loja A")
+    camp(st, tid, M1, name="Alpha", keyword="aaa")
+    camp(st, tid, M2, name="Beta", keyword="bbb", paused=True)
+    c = enter(app, st, tid)
+    assert "Alpha" in c.get("/painel/campanhas", params={"q": "alp"}).text and "Beta" not in c.get("/painel/campanhas", params={"q": "alp"}).text
+    only = c.get("/painel/campanhas", params={"estado": "pausadas"}).text
+    assert "Beta" in only and "Alpha" not in only
+    assert "Nenhuma campanha com esses filtros" in c.get("/painel/campanhas", params={"q": "zzz"}).text
+    assert "<script>" not in c.get("/painel/campanhas", params={"q": "<script>"}).text
+
+
+def test_csv_export_is_scoped_and_safe_against_formula_injection():
+    st, app = make()
+    a, b = seed(st, "Loja A"), seed(st, "Loja B")
+    camp(st, a, M1, name="=HYPERLINK(\"http://evil\")", keyword="guia")
+    camp(st, b, M2, name="Do B", keyword="bbb")
+    st.db.claim("c1", M1, "u1", a)
+    c = enter(app, st, a)
+    r = c.get("/painel/exportar.csv")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and "attachment" in r.headers["content-disposition"]
+    assert "Do B" not in r.text and M2 not in r.text
+    assert '"\'=HYPERLINK' in r.text and ",1,0,0" in r.text
+    assert new_client(app).get("/painel/exportar.csv").status_code == 401
+
+
+def test_paused_campaign_is_ignored_by_the_bot():
+    from app.posts import PostConfig
+    cfg = PostConfig(name="n", media_id=M1, keyword="k", public_reply="", paused=True)
+    assert cfg.inactive() and not PostConfig(name="n", media_id=M1, keyword="k", public_reply="").inactive()
