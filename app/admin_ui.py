@@ -120,7 +120,24 @@ code{display:block;background:var(--soft);border-radius:8px;padding:var(--s3);ov
 .login__form form{display:grid;gap:var(--s3);width:min(22rem,100%)}
 .login__form h1{font-size:1.75rem;font-weight:650;letter-spacing:-.02em;line-height:1.1}
 .login__form .brand{padding:0}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s3)}
+a.tile{background:var(--paper);border:1px solid var(--line);border-radius:var(--r);padding:var(--s4);text-decoration:none;display:grid;gap:var(--s1)}
+a.tile:hover{border-color:var(--ink)}
+a.tile b{font-size:1.5rem;font-weight:630;font-variant-numeric:tabular-nums}
+a.tile span{color:var(--mute);font-size:.84rem}
+details.adv{border:1px solid var(--line);border-radius:8px;padding:var(--s2) var(--s3)}
+details.adv summary{cursor:pointer;font-weight:620;font-size:.88rem}
+details.adv[open] summary{margin-bottom:var(--s3)}
+.preview{display:grid;gap:var(--s2);position:sticky;top:var(--s4)}
+.preview h2{font-size:.95rem}
+.chat{display:grid;gap:var(--s2);background:var(--soft);border-radius:var(--r);padding:var(--s3)}
+.b{max-width:92%;padding:var(--s2) var(--s3);border-radius:12px;background:var(--paper);border:1px solid var(--line);font-size:.84rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.b.me{justify-self:end;background:var(--ink);color:#fff;border-color:var(--ink)}
+.b small{display:block;color:var(--mute);font-size:.7rem;margin-bottom:2px}
+.b.me small{color:var(--on-ink)}
+.bt{display:block;margin-top:var(--s2);text-align:center;border:1px solid var(--ink);border-radius:8px;padding:var(--s1) var(--s2);font-weight:620;font-size:.8rem}
 @media(max-width:980px){
+ .tiles{grid-template-columns:minmax(0,1fr)}.preview{position:static}
  .app{grid-template-columns:minmax(0,1fr)}
  .side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4);padding:var(--s3)}
  .nav{display:flex;flex-wrap:wrap}
@@ -180,8 +197,8 @@ def page(body: str, *, nav: list, active: str, states: list, home: str, logout: 
 
 
 def shell(body: str, *, active: str, n_clients: int, bot_on: bool, wa_on: bool, status: int = 200) -> HTMLResponse:
-    nav = [("home", "/admin", "Visão geral", ""), ("clients", "/admin#clientes", "Clientes", n_clients),
-           ("own", "/admin#conta", "Conta própria", "")]
+    nav = [("home", "/admin", "Visão geral", ""), ("clients", "/admin/clientes", "Clientes", n_clients),
+           ("own", "/admin/conta", "Conta própria", "")]
     states = [(f"Bot {'ligado' if bot_on else 'pausado'}", bot_on), (f"WhatsApp {'ligado' if wa_on else 'desligado'}", wa_on)]
     return page(body, nav=nav, active=active, states=states, home="/admin", logout="/admin/logout", status=status)
 

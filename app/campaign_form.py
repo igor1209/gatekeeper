@@ -1,13 +1,26 @@
 """Formulário de campanha, igual no painel do operador e no do cliente (validação e HTML num lugar só)."""
 import logging
 import re
+from types import SimpleNamespace
 
 from . import admin_ui as ui
+from .db import DEFAULT_TENANT
 from .ui_text import clean
 
 log = logging.getLogger("bot")
 
 MEDIA = re.compile(r"\d{5,25}")
+HANDLE = re.compile(r"[A-Za-z0-9._]{1,30}")
+BUTTON_MAX = 20
+# campo do formulário -> (rótulo, limite em bytes, dica)
+TEXT_FIELDS = {
+    "gate_text": ("Primeira mensagem (com o botão)", 600, ""),
+    "gate_button": ("Texto do botão", 0, "Até 20 caracteres."),
+    "follow_text": ("Pedido para seguir", 600, "Use {account} para o @ da conta."),
+    "not_following_text": ("Quando ainda não seguiu", 600, "Use {account} para o @ da conta."),
+    "follow_check_button": ("Botão «já segui»", 0, "Até 20 caracteres."),
+    "follow_button": ("Botão «seguir»", 0, "Use {account}. Se passar de 20 caracteres, vira «Seguir a conta»."),
+}
 MAX_NAME = 60
 MAX_CAMPAIGNS = 50
 MAX_CAMPAIGN_FORM = 16384
@@ -26,9 +39,25 @@ def campaign_config(form: dict, account) -> dict:
         raise ValueError("Não use { nem } na mensagem.")
     if not msg and not lines:
         raise ValueError("Escreva a mensagem ou informe ao menos um link.")
+    until = (form.get("active_until") or "").strip()
+    if until and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
+        raise ValueError("Data de encerramento inválida.")
     cfg = {"name": clean(form.get("name", ""), MAX_NAME) or keyword, "keyword": keyword, "links": lines,
            "public_reply": clean(form.get("public_reply", ""), 300) or "Te mandei na DM ✅", "gate": form.get("gate") == "on"}
+    if until:
+        cfg["active_until"] = f"{until}T23:59:59-03:00"  # fim do dia, horário de Brasília
     if cfg["gate"]:
+        for key, (label, cap, _hint) in TEXT_FIELDS.items():
+            raw = (form.get(key) or "").replace("\r", "").strip()
+            if not raw:
+                continue  # vazio = usa o texto padrão
+            if "{" in raw.replace("{account}", "") or "}" in raw.replace("{account}", ""):
+                raise ValueError(f"«{label}»: só pode usar {{account}} entre chaves.")
+            if cap and len(raw.encode()) > cap:
+                raise ValueError(f"«{label}» passa de {cap} caracteres.")
+            if not cap and len(raw) > BUTTON_MAX:
+                raise ValueError(f"«{label}» passa de {BUTTON_MAX} caracteres.")
+            cfg[key] = raw
         if account is None or not account.username:
             raise ValueError("Para usar a trava de seguidores, conecte o Instagram do cliente primeiro.")
         cfg["account"] = account.username
@@ -48,7 +77,19 @@ def save_from_form(st, tenant_id: str, form: dict) -> None:
     have = st.db.campaigns(tenant_id)
     if media_id not in have and len(have) >= MAX_CAMPAIGNS:
         raise ValueError(f"No máximo {MAX_CAMPAIGNS} campanhas por cliente.")
-    st.db.save_campaign(tenant_id, media_id, campaign_config(form, st.db.get_account(tenant_id)))
+    account = st.db.get_account(tenant_id)
+    if account is None and tenant_id == DEFAULT_TENANT:  # conta própria: o @ vem do formulário (não há token de cliente)
+        handle = (form.get("account") or "").strip().lstrip("@")
+        account = SimpleNamespace(username=handle) if HANDLE.fullmatch(handle) else None
+    st.db.save_campaign(tenant_id, media_id, campaign_config(form, account))
+
+
+def _defaults() -> dict:
+    from .posts import PostConfig
+    return {k: PostConfig.__dataclass_fields__[k].default for k in (*TEXT_FIELDS, "gate_text")}
+
+
+_DEFAULTS = _defaults()
 
 
 def form_values(cfg) -> dict:
@@ -63,7 +104,9 @@ def form_values(cfg) -> dict:
     default_reply = "Te mandei na DM ✅"
     return {"media_id": cfg.media_id, "name": cfg.name if cfg.name != cfg.keyword else "", "keyword": cfg.keyword,
             "public_reply": "" if cfg.public_reply == default_reply else cfg.public_reply, "message": msg.strip(),
-            "links": "\n".join(cfg.links), "gate": cfg.gate}
+            "links": "\n".join(cfg.links), "gate": cfg.gate, "account": cfg.account,
+            "active_until": cfg.active_until[:10],
+            **{k: getattr(cfg, k) for k in TEXT_FIELDS if getattr(cfg, k) != _DEFAULTS[k]}}
 
 
 def _counts(st, tenant_id: str) -> dict:
@@ -147,19 +190,57 @@ def form_page(st, t, *, urls: dict, msg: str = "", values: dict | None = None, e
         pick = f"<label>Post<select name=media_id required>{options}</select></label>"
     else:
         pick = "<label>Número do post<input name=media_id inputmode=numeric pattern=[0-9]{5,25} required></label>"
-    gate = " checked" if v.get("gate", True) else ""
+    gate_on = bool(v.get("gate", True))
+    gate = " checked" if gate_on else ""
     err = f"<p class=err>{e(msg)}</p>" if msg else ""
+    own_handle = ""
+    if t.id == DEFAULT_TENANT and acc is None:  # conta própria: o @ que a pessoa precisa seguir
+        own_handle = (f"<label>@ da sua conta<small>Para a trava de seguidores.</small>"
+                      f"<input name=account maxlength=31 value='{e(v.get('account', ''))}' placeholder=sua_conta></label>")
+    adv_open = " open" if any(v.get(k) for k in TEXT_FIELDS) or v.get("active_until") else ""
+    adv = ""
+    for key, (label, cap, hint) in TEXT_FIELDS.items():
+        shown = e(v.get(key) or "")
+        ph = e(_DEFAULTS[key])
+        tip = f"<small>{e(hint)}</small>" if hint else ""
+        if cap:
+            adv += f"<label>{label}{tip}<textarea name={key} maxlength={cap} placeholder='{ph}'>{shown}</textarea></label>"
+        else:
+            adv += f"<label>{label}{tip}<input name={key} maxlength={BUTTON_MAX} value='{shown}' placeholder='{ph}'></label>"
+    adv += (f"<label>Encerrar a campanha em<small>Depois desse dia, novos comentários são ignorados. Vazio = sem fim.</small>"
+            f"<input type=date name=active_until value='{e(v.get('active_until', ''))}'></label>")
     return (f"{err}<div class=split><section class=card><form class=form method=post action={urls['save']}>{hidden}{note}{pick}"
             f"<div class=cols><label>Nome<small>Só para você se achar.</small><input name=name maxlength=60 value='{e(v.get('name', ''))}'></label>"
             f"<label>Palavra-chave<small>Maiúsculas e acentos não importam.</small><input name=keyword maxlength=40 required value='{e(v.get('keyword', ''))}'></label></div>"
             f"<label>Resposta pública no comentário<input name=public_reply maxlength=300 placeholder='Te mandei na DM ✅' value='{e(v.get('public_reply', ''))}'></label>"
             f"<label>Mensagem entregue<textarea name=message maxlength=3000>{e(v.get('message', ''))}</textarea></label>"
             f"<label>Links, um por linha<small>Formato: Título: https://…</small><textarea name=links maxlength=2000>{e(v.get('links', ''))}</textarea></label>"
-            f"<label class=check><input type=checkbox name=gate{gate}>Só entrega para quem segue a conta</label>"
+            f"<label class=check><input type=checkbox name=gate{gate}>Só entrega para quem segue a conta</label>{own_handle}"
+            f"<details class=adv{adv_open}><summary>Textos da conversa e encerramento (opcional)</summary><div class=form>{adv}</div></details>"
             f"<div class=actions><button class=solid>Salvar campanha</button><a class=btn href={urls['list']}>Voltar</a></div></form></section>"
-            "<aside class=how><h2>O que a pessoa vive</h2><ol>"
-            "<li><b>Comenta a palavra</b> no post escolhido.</li>"
-            "<li>O bot responde o comentário e manda uma <b>DM com um botão</b>.</li>"
-            "<li>Ao tocar, o bot confere se ela <b>segue a conta</b>.</li>"
-            "<li>Quem segue recebe a mensagem e os links. Quem não segue recebe o pedido de follow.</li>"
-            "<li>Ninguém recebe duas vezes no mesmo post.</li></ol></aside></div>")
+            f"<aside class='card preview'><h2>Prévia da conversa</h2><p class=note>Atualiza ao salvar.</p>{preview(v, acc, gate_on)}</aside></div>")
+
+
+def preview(v: dict, acc, gate_on: bool) -> str:
+    """Conversa como a pessoa vai ver, montada com os textos salvos ou os padrões."""
+    e = ui.e
+    handle = (acc.username if acc is not None and getattr(acc, "username", "") else v.get("account") or "sua_conta")
+
+    def pick(key: str) -> str:
+        return (v.get(key) or _DEFAULTS[key]).replace("{account}", handle)
+
+    def bubble(who: str, text: str, *, me: bool = False, button: str = "") -> str:
+        btn = "".join(f"<span class=bt>{e(b)}</span>" for b in button.split("\n") if b)
+        return f"<div class='b{' me' if me else ''}'><small>{who}</small>{e(text)}{btn}</div>"
+
+    links = [ln.partition(": ")[0] for ln in (v.get("links") or "").splitlines() if ln.strip()]
+    kw = v.get("keyword") or "palavra"
+    msg = (v.get("message") or "").strip() or "Sua mensagem aparece aqui."
+    out = bubble("Pessoa, no post", kw, me=True) + bubble("Você, no comentário", v.get("public_reply") or "Te mandei na DM ✅")
+    if gate_on:
+        out += bubble("Bot, na DM", pick("gate_text"), button=pick("gate_button"))
+        out += bubble("Quem ainda não segue", pick("follow_text"), button=f"{pick('follow_check_button')}\n{pick('follow_button')}")
+        out += bubble("Quem segue", msg, button="\n".join(links))
+    else:
+        out += bubble("Bot, na DM", msg + ("\n\n" + "\n".join(f"➡️ {t}" for t in links) if links else ""))
+    return f"<div class=chat>{out}</div>"

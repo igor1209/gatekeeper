@@ -85,7 +85,7 @@ def test_routes_need_login_origin_and_a_real_tenant():
     assert anon.post("/admin/campaigns/save", content=f"tenant_id={tid}", headers=OK).status_code == 303
     assert anon.get(f"/admin/clientes/{tid}").status_code == 303
     assert c.post("/admin/campaigns/save", content=f"tenant_id={tid}", headers={"origin": "http://evil.example"}).status_code == 403
-    for bad in ("own", "nao-existe", "x" * 80, "a/b"):
+    for bad in ("nao-existe", "x" * 80, "a/b"):
         assert save(c, bad).status_code == 400
         assert c.get(f"/admin/clientes/{bad}").status_code == 404
     assert st.db.campaigns(tid) == {}
@@ -145,3 +145,33 @@ def test_operator_can_pause_and_open_edit_form_for_a_client():
     page = c.get(f"/admin/clientes/{tid}/campanhas/nova?editar={MEDIA}").text
     assert "Editar campanha" in page and "value=guia" in page.replace("'", "")
     assert "pausada" in c.get(f"/admin/clientes/{tid}").text
+
+
+def test_own_account_campaigns_are_managed_in_the_panel_and_reach_the_bot():
+    st, c, _tid = setup()
+    assert c.get("/admin/conta").status_code == 200
+    assert "Nova campanha" in c.get("/admin/conta/campanhas/nova").text
+    body = f"tenant_id=own&media_id={MEDIA}&keyword=guia&message=Oi&links=Guia: https://exemplo.com/g&gate=on&account=@igorswrv"
+    assert c.post("/admin/campaigns/save", content=body, headers=OK).status_code == 303
+    assert MEDIA in st.all_posts() and st.all_posts()[MEDIA].account == "igorswrv"
+    assert st.registry.for_ig_id(st.settings.ig_id).posts[MEDIA].keyword == "guia"
+    assert c.post("/admin/campaigns/save", content=body.replace("@igorswrv", "@@"), headers=OK).status_code == 400
+    assert c.post("/admin/campaigns/pause", content=f"tenant_id=own&media_id={MEDIA}&paused=1", headers=OK).status_code == 303
+    assert st.all_posts()[MEDIA].inactive()
+    assert c.post("/admin/campaigns/delete", content=f"tenant_id=own&media_id={MEDIA}", headers=OK).status_code == 303
+    assert MEDIA not in st.all_posts()
+    assert c.post("/admin/tenants/pause", content="tenant_id=own", headers=OK).status_code == 404  # ações de cliente seguem recusando "own"
+
+
+def test_conversation_texts_dates_and_preview():
+    st, c, tid = setup()
+    st.db.upsert_account(tid, "IGA", "loja_a", "x", "2030-01-01T00:00:00+00:00")
+    base = f"tenant_id={tid}&media_id={MEDIA}&keyword=guia&message=Oi&links=Guia: https://exemplo.com/g&gate=on"
+    body = base + "&gate_text=Fala! Toca aqui&gate_button=Quero&follow_text=Segue {account} antes&active_until=2030-05-01"
+    assert c.post("/admin/campaigns/save", content=body, headers=OK).status_code == 303
+    cfg = st.db.campaigns(tid)[MEDIA]
+    assert cfg.gate_text == "Fala! Toca aqui" and cfg.gate_button == "Quero" and cfg.active_until.startswith("2030-05-01T23:59:59")
+    page = c.get(f"/admin/clientes/{tid}/campanhas/nova?editar={MEDIA}").text
+    assert "Prévia da conversa" in page and "Fala! Toca aqui" in page and "Segue loja_a antes" in page and "value='2030-05-01'" in page
+    for bad in ("&gate_button=" + "x" * 21, "&follow_text={nome}", "&active_until=amanha", "&gate_text=" + "y" * 700):
+        assert c.post("/admin/campaigns/save", content=base + bad, headers=OK).status_code == 400

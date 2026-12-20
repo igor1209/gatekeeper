@@ -70,7 +70,7 @@ class Registry:
 
     def _own(self) -> TenantCtx:
         t = self.st.db.get_tenant(DEFAULT_TENANT)  # sempre atual: os testes trocam st.posts/st.meta
-        return TenantCtx(DEFAULT_TENANT, self.st.settings.ig_id, self.st.meta, self.st.posts,
+        return TenantCtx(DEFAULT_TENANT, self.st.settings.ig_id, self.st.meta, self.st.all_posts(),
                          paused=bool(t and t.status == "paused"))
 
     def for_ig_id(self, ig_id: str) -> TenantCtx | None:

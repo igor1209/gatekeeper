@@ -176,6 +176,14 @@ def add_admin_routes(app: FastAPI, st) -> None:
         t = st.db.get_tenant(tid) if tid and tid != DEFAULT_TENANT else None
         return t
 
+    def camp_tenant(form: dict):
+        """Dono da campanha vindo do formulário: um cliente ou a conta própria ("own")."""
+        tid = form.get("tenant_id", "")
+        return st.db.get_tenant(tid) if tid else None
+
+    def title_of(t) -> str:
+        return "Conta própria" if t.id == DEFAULT_TENANT else t.name
+
     def refresh_cache(tid: str) -> None:
         reg = getattr(st, "registry", None)  # o registro guarda o cliente em memória: pausa e exclusão precisam valer já
         if reg is not None:
@@ -231,7 +239,7 @@ def add_admin_routes(app: FastAPI, st) -> None:
             return _page(f"<h1>Nome inválido</h1><p class=err>Use de 1 a {MAX_NAME} caracteres.</p><p><a href=/admin>Voltar</a></p>", 400)
         tid = st.db.create_tenant(name)
         log.info("operador criou cliente %s", tid)
-        return RedirectResponse("/admin", 303)
+        return RedirectResponse("/admin/clientes", 303)
 
     @app.post("/admin/tenants/link")
     async def tenant_link(request: Request):
@@ -305,31 +313,62 @@ def add_admin_routes(app: FastAPI, st) -> None:
 
     def urls_of(t) -> dict:
         tid = html.escape(t.id)
-        return {"list": f"/admin/clientes/{tid}", "new": f"/admin/clientes/{tid}/campanhas/nova", "save": "/admin/campaigns/save",
+        base = "/admin/conta" if t.id == DEFAULT_TENANT else f"/admin/clientes/{tid}"
+        return {"list": base, "new": f"{base}/campanhas/nova", "save": "/admin/campaigns/save",
                 "delete": "/admin/campaigns/delete", "pause": "/admin/campaigns/pause"}
 
     def hidden_of(t) -> str:
         return f"<input type=hidden name=tenant_id value={html.escape(t.id)}>"
 
     def detail_head(t) -> str:
+        if t.id == DEFAULT_TENANT:
+            return ("<div class=head><div><h1>Conta própria</h1><p>Campanhas da sua conta. Elas valem junto com as do posts.yaml, "
+                    "e as criadas aqui vencem em caso de post repetido.</p></div></div>")
         paused = " <span class='chip bad'>pausado</span>" if t.status == "paused" else ""
-        return (f"<div><p class=crumb><a href=/admin#clientes>Clientes</a> / {html.escape(t.name)}</p><div class=head><div>"
+        return (f"<div><p class=crumb><a href=/admin/clientes>Clientes</a> / {html.escape(t.name)}</p><div class=head><div>"
                 f"<h1>{html.escape(t.name)}</h1><p><small>{html.escape(t.id)}</small></p></div>"
                 f"<div class=chips>{conn_of(t)}{paused}</div></div></div>")
 
     def detail_page(t, q: str = "", estado: str = "", msg: str = "", status: int = 200):
-        body = detail_head(t) + tenant_actions(t) + cf.list_page(st, t, urls=urls_of(t), q=q[:80], estado=estado,
-                                                                  hidden=hidden_of(t), msg=msg)
-        return view(body, "clients", status)
+        own = t.id == DEFAULT_TENANT
+        body = detail_head(t) + ("" if own else tenant_actions(t)) + cf.list_page(
+            st, t, urls=urls_of(t), q=q[:80], estado=estado, hidden=hidden_of(t), msg=msg)
+        return view(body, "own" if own else "clients", status)
 
     def campaign_page(t, msg: str = "", status: int = 200, values: dict | None = None, edit: bool = False):
         title = "Editar campanha" if edit else "Nova campanha"
-        head = (f"<div><p class=crumb><a href=/admin#clientes>Clientes</a> / <a href=/admin/clientes/{html.escape(t.id)}>"
-                f"{html.escape(t.name)}</a> / {title}</p><div class=head><div><h1>{title}</h1></div></div></div>")
-        return view(head + cf.form_page(st, t, urls=urls_of(t), msg=msg, values=values, edit=edit, hidden=hidden_of(t)), "clients", status)
+        own = t.id == DEFAULT_TENANT
+        root = "<a href=/admin/conta>Conta própria</a>" if own else "<a href=/admin/clientes>Clientes</a> / " + \
+            f"<a href=/admin/clientes/{html.escape(t.id)}>{html.escape(t.name)}</a>"
+        head = f"<div><p class=crumb>{root} / {title}</p><div class=head><div><h1>{title}</h1></div></div></div>"
+        return view(head + cf.form_page(st, t, urls=urls_of(t), msg=msg, values=values, edit=edit, hidden=hidden_of(t)),
+                    "own" if own else "clients", status)
 
     def tenant_by_path(tid: str):
         return st.db.get_tenant(tid) if TID.fullmatch(tid) and tid != DEFAULT_TENANT else None
+
+    def own_tenant():
+        return st.db.get_tenant(DEFAULT_TENANT)
+
+    @app.get("/admin/conta")
+    def own_page(request: Request, q: str = "", estado: str = ""):
+        if not logged(request):
+            return RedirectResponse("/admin/login", 303)
+        return detail_page(own_tenant(), q, estado)
+
+    @app.get("/admin/conta/campanhas/nova")
+    def own_campaign_new(request: Request, editar: str = "", duplicar: str = ""):
+        if not logged(request):
+            return RedirectResponse("/admin/login", 303)
+        t = own_tenant()
+        src = editar or duplicar
+        cfg = st.db.campaigns(t.id).get(src) if cf.MEDIA.fullmatch(src) else None
+        if not src or cfg is None:
+            return campaign_page(t)
+        values = cf.form_values(cfg)
+        if duplicar:
+            values["media_id"], values["name"] = "", (values["name"] + " (cópia)").strip()
+        return campaign_page(t, values=values, edit=bool(editar))
 
     @app.get("/admin/clientes/{tid}")
     def campaigns_page(tid: str, request: Request, q: str = "", estado: str = ""):
@@ -361,20 +400,20 @@ def add_admin_routes(app: FastAPI, st) -> None:
         if (r := gate(request)) is not None:
             return r
         form = await form_of(request) or {}
-        t = tenant_of(form)
+        t = camp_tenant(form)
         if t is None or not cf.MEDIA.fullmatch(form.get("media_id", "")):
             return _page("<h1>Pedido inválido</h1><p><a href=/admin>Voltar</a></p>", 400)
         if not st.db.set_campaign_paused(t.id, form["media_id"], form.get("paused") == "1"):
             return detail_page(t, msg="Campanha não encontrada.", status=404)
         refresh_cache(t.id)
-        return RedirectResponse(f"/admin/clientes/{t.id}", 303)
+        return RedirectResponse(urls_of(t)["list"], 303)
 
     @app.post("/admin/campaigns/save")
     async def campaign_save(request: Request):
         if (r := gate(request)) is not None:
             return r
         form = await form_of(request, cf.MAX_CAMPAIGN_FORM)
-        t = tenant_of(form or {})
+        t = camp_tenant(form or {})
         if form is None or t is None:
             return _page("<h1>Pedido inválido</h1><p><a href=/admin>Voltar</a></p>", 400)
         try:
@@ -383,42 +422,28 @@ def add_admin_routes(app: FastAPI, st) -> None:
             return campaign_page(t, str(exc), 400, dict(form, gate=form.get("gate") == "on"), bool(form.get("edit")))
         refresh_cache(t.id)
         log.info("operador salvou campanha do cliente %s", t.id)
-        return RedirectResponse(f"/admin/clientes/{t.id}", 303)
+        return RedirectResponse(urls_of(t)["list"], 303)
 
     @app.post("/admin/campaigns/delete")
     async def campaign_delete(request: Request):
         if (r := gate(request)) is not None:
             return r
         form = await form_of(request) or {}
-        t = tenant_of(form)
+        t = camp_tenant(form)
         if t is None or not MEDIA.fullmatch(form.get("media_id", "")):
             return _page("<h1>Pedido inválido</h1><p><a href=/admin>Voltar</a></p>", 400)
         st.db.delete_campaign(t.id, form["media_id"])
         refresh_cache(t.id)
         log.info("operador apagou campanha do cliente %s", t.id)
-        return RedirectResponse(f"/admin/clientes/{t.id}", 303)
+        return RedirectResponse(urls_of(t)["list"], 303)
 
-    @app.get("/admin")
-    def panel(request: Request, q: str = "", estado: str = ""):
-        if not logged(request):
-            return RedirectResponse("/admin/login", 303)
-        rows = st.db.stats()
-        tot = [sum(r[i] or 0 for r in rows) for i in (1, 2, 3, 4)]
-        band = "".join(f"<div><span>{n}</span><b>{v}</b></div>"
-                       for n, v in zip(("Comentários", "DMs enviadas", "Entregues", "Erros"), tot, strict=True))
-        mx = max([r[1] or 0 for r in rows] + [1])
-        funnel = "".join(
-            ui.funnel_row(st.posts[m].name if m in st.posts else "—", m, c or 0, d or 0, e or 0, mx) for m, c, d, e, x in rows)
-        own = (f"<section class=card id=conta><h2>Conta própria</h2><p class=lead>Cada barra mostra a queda do funil por campanha. "
-               "Só contagens, sem dados pessoais.</p>"
-               "<div class=legend><span>Comentários</span><span>DMs enviadas</span><span>Entregues</span></div>"
-               f"<div class=funnel>{funnel or '<p class=empty>Ainda sem atividade.</p>'}</div></section>")
+    def clients_block(q: str = "", estado: str = ""):
         alltn = [t for t in st.db.list_tenants() if t.id != DEFAULT_TENANT] if hasattr(st.db, "list_tenants") else []
         ql, es = q.strip().casefold()[:80], estado
         tenants = [t for t in alltn if (not ql or ql in t.name.casefold() or ql in t.id)
                    and (es != "ativos" or t.status != "paused") and (es != "pausados" or t.status == "paused")]
         sel = lambda v: " selected" if es == v else ""
-        bar = (f"<form class=panel__bar method=get action=/admin#clientes><input class=grow type=search name=q value='{html.escape(q[:80])}' "
+        bar = (f"<form class=panel__bar method=get action=/admin/clientes><input class=grow type=search name=q value='{html.escape(q[:80])}' "
                "placeholder='Buscar cliente' aria-label=Buscar><select name=estado aria-label=Estado><option value=''>Todos</option>"
                f"<option value=ativos{sel('ativos')}>Ativos</option><option value=pausados{sel('pausados')}>Pausados</option></select>"
                "<button class=sm>Filtrar</button></form>")
@@ -434,6 +459,36 @@ def add_admin_routes(app: FastAPI, st) -> None:
                "<button class=solid>Criar cliente</button></form>")
         cl = (f"<section id=clientes><div class=panel>{bar}{table}<div class=panel__foot>{len(tenants)} de {len(alltn)} cliente(s)</div></div>"
               f"<div class=card style=margin-top:12px>{new}</div></section>")
-        head = ("<div class=head><div><h1>Visão geral</h1><p>Acompanhe a conta própria e gerencie os clientes. "
-                f"{len(st.posts)} campanha(s) ativa(s) na conta própria.</p></div></div>")
-        return view(f"{head}<div class=band>{band}</div>{cl}{own}", "home")
+        return cl, len(alltn)
+
+    @app.get("/admin/clientes")
+    def clients_page(request: Request, q: str = "", estado: str = ""):
+        if not logged(request):
+            return RedirectResponse("/admin/login", 303)
+        cl, _n = clients_block(q, estado)
+        head = "<div class=head><div><h1>Clientes</h1><p>Cada cliente tem o próprio painel, com campanhas e números separados.</p></div></div>"
+        return view(head + cl, "clients")
+
+    @app.get("/admin")
+    def panel(request: Request):
+        if not logged(request):
+            return RedirectResponse("/admin/login", 303)
+        rows = st.db.stats()
+        tot = [sum(r[i] or 0 for r in rows) for i in (1, 2, 3, 4)]
+        band = "".join(f"<div><span>{n}</span><b>{v}</b></div>"
+                       for n, v in zip(("Comentários", "DMs enviadas", "Entregues", "Erros"), tot, strict=True))
+        mx = max([r[1] or 0 for r in rows] + [1])
+        posts = st.all_posts()
+        funnel = "".join(
+            ui.funnel_row(posts[m].name if m in posts else "—", m, c or 0, d or 0, e or 0, mx) for m, c, d, e, x in rows)
+        own = ("<section class=card><h2>Funil da conta própria</h2><p class=lead>Cada barra mostra a queda por campanha. "
+               "Só contagens, sem dados pessoais.</p>"
+               "<div class=legend><span>Comentários</span><span>DMs enviadas</span><span>Entregues</span></div>"
+               f"<div class=funnel>{funnel or '<p class=empty>Ainda sem atividade.</p>'}</div></section>")
+        clients = [t for t in st.db.list_tenants() if t.id != DEFAULT_TENANT] if hasattr(st.db, "list_tenants") else []
+        connected = sum(1 for t in clients if (a := st.db.get_account(t.id)) is not None and a.status == "ok")
+        tiles = ("<div class=tiles>"
+                 f"<a class=tile href=/admin/clientes><b>{len(clients)}</b><span>Clientes, {connected} com Instagram conectado. Abrir</span></a>"
+                 f"<a class=tile href=/admin/conta><b>{len(posts)}</b><span>Campanhas na conta própria. Abrir</span></a></div>")
+        head = "<div class=head><div><h1>Visão geral</h1><p>Resumo da conta própria e atalhos para clientes e campanhas.</p></div></div>"
+        return view(f"{head}<div class=band>{band}</div>{tiles}{own}", "home")

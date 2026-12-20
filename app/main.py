@@ -43,8 +43,12 @@ class State:
         self._lock = threading.Lock()  # as tarefas rodam em threadpool
         self.registry = Registry(self)
 
+    def all_posts(self) -> dict:
+        """Campanhas da conta própria: as do posts.yaml mais as criadas no painel (o painel vence)."""
+        return {**self.posts, **self.db.campaigns(DEFAULT_TENANT)}
+
     def own_ctx(self) -> TenantCtx:
-        return TenantCtx(DEFAULT_TENANT, self.settings.ig_id, self.meta, self.posts)
+        return TenantCtx(DEFAULT_TENANT, self.settings.ig_id, self.meta, self.all_posts())
 
     def can_send(self, tenant_id: str = DEFAULT_TENANT) -> bool:
         """Teto por hora + freio: 5 falhas seguidas da Meta pausam os envios por 15 min.

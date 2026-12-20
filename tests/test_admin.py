@@ -134,7 +134,7 @@ def test_create_tenant_validates_and_escapes_name():
     assert post(c, "/admin/tenants", name="   ").status_code == 400
     assert post(c, "/admin/tenants", name="x" * 61).status_code == 400
     assert post(c, "/admin/tenants", name="<script>alert(1)</script>").status_code == 303
-    page = c.get("/admin").text
+    page = c.get("/admin/clientes").text
     assert "&lt;script&gt;alert(1)" in page and "<script>alert" not in page
     assert any(t.name.startswith("<script>") for t in st.db.list_tenants())
 
@@ -144,10 +144,10 @@ def test_panel_shows_connection_state_and_counts():
     a, b = st.db.create_tenant("Sem conta"), st.db.create_tenant("Conectado")
     st.db.upsert_account(b, "IGB", "loja_b", "blob", "2999-01-01T00:00:00+00:00")
     st.db.claim("c1", "MX", "u1", b)
-    page = c.get("/admin").text
+    page = c.get("/admin/clientes").text
     assert "Sem conta conectada" in page and "Conectado" in page and "@loja_b" in page and "<td class=num>1</td>" in page
     st.db.set_account_status(b, "reconnect")
-    assert "Precisa reconectar" in c.get("/admin").text
+    assert "Precisa reconectar" in c.get("/admin/clientes").text
     assert a in page
 
 
@@ -163,7 +163,7 @@ def test_pause_and_resume():
     c, st = tclient()
     tid = st.db.create_tenant("Loja")
     assert post(c, "/admin/tenants/pause", tenant_id=tid).status_code == 303
-    assert st.db.get_tenant(tid).status == "paused" and "Reativar" in c.get("/admin").text
+    assert st.db.get_tenant(tid).status == "paused" and "Reativar" in c.get("/admin/clientes").text
     post(c, "/admin/tenants/resume", tenant_id=tid)
     assert st.db.get_tenant(tid).status == "active"
 

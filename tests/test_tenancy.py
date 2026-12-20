@@ -186,7 +186,7 @@ def test_campaign_of_a_does_not_answer_on_b(w):
 
 def test_own_client_keeps_posts_yaml_behavior(w):
     ctx = w.reg.for_ig_id("IG")
-    assert ctx is not None and ctx.tenant_id == w.own and ctx.posts is w.st.posts
+    assert ctx is not None and ctx.tenant_id == w.own and ctx.posts == w.st.posts
     assert w.reg.for_ig_id("") is not None
     handle_comment(_c("c1", media="M1"), w.st)
     handle_comment(_c("c2", media="M1"), w.st)
