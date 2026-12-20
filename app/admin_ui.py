@@ -136,12 +136,53 @@ details.adv[open] summary{margin-bottom:var(--s3)}
 .b small{display:block;color:var(--mute);font-size:.7rem;margin-bottom:2px}
 .b.me small{color:var(--on-ink)}
 .bt{display:block;margin-top:var(--s2);text-align:center;border:1px solid var(--ink);border-radius:8px;padding:var(--s1) var(--s2);font-weight:620;font-size:.8rem}
+fieldset.picker{border:0;padding:0;margin:0;min-width:0}
+.picker legend{font-weight:600;font-size:.84rem;padding:0;margin-bottom:var(--s2)}
+.picker legend small{display:block;font-weight:400;color:var(--mute);font-size:.78rem}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(7.25rem,1fr));gap:var(--s2);max-height:23rem;overflow:auto;padding:3px}
+.pcard{position:relative;display:block;cursor:pointer;font-weight:400}
+.pcard input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.pbox{display:grid;gap:2px;align-content:start;height:100%;border:1px solid var(--line);border-radius:10px;padding:var(--s1);background:var(--paper)}
+.pbox b{font-size:.74rem;font-weight:620;padding-inline:2px}
+.pbox small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-inline:2px;font-size:.74rem;color:var(--mute)}
+.pimg{aspect-ratio:1;border-radius:7px;background:var(--soft);display:grid;place-items:center;overflow:hidden}
+.pimg img{width:100%;height:100%;object-fit:cover;display:block}
+.nothumb{font-size:.72rem;color:var(--mute)}
+.chip-used{font-style:normal;font-size:.68rem;font-weight:600;border:1px solid var(--line);border-radius:99px;padding:0 var(--s2);width:max-content;color:var(--mute);margin:2px}
+.pcard:hover .pbox{border-color:#8a8a8a}
+.pcard input:checked+.pbox{border:2px solid var(--ink);padding:calc(var(--s1) - 1px)}
+.pcard input:focus-visible+.pbox{outline:2px solid currentColor;outline-offset:2px}
+.pcard.used{cursor:not-allowed}.pcard.used .pbox{opacity:.55}.pcard.used input{cursor:not-allowed}
+details.more{display:inline-block;vertical-align:middle;margin-inline-start:var(--s1);text-align:left}
+details.more summary{list-style:none;cursor:pointer}
+details.more summary::-webkit-details-marker{display:none}
+details.more[open] summary{background:var(--ink);color:#fff}
+.menu{display:grid;gap:var(--s1);margin-top:var(--s1);justify-items:stretch}
+.menu form,.menu a{margin:0;display:flex;justify-content:center}
+td.nm small{display:block}
+@media(max-width:640px){
+ .tablewrap{overflow:visible}
+ table,tbody{display:block;min-width:0}
+ table tr.hd{display:none}
+ table tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s2) var(--s3);padding:var(--s3);border-bottom:1px solid var(--line)}
+ table tr:last-child{border-bottom:0}
+ table td{display:block;padding:0;border:0;min-width:0}
+ table td:first-child{min-width:0}
+ table td[data-l]::before{content:attr(data-l);display:block;color:var(--mute);font-size:.7rem;font-weight:600;margin-bottom:1px}
+ td.nm,td.st,td.wide,td.act{grid-column:1/-1}
+ td.num,td.act{text-align:left}
+ td.act form,td.act a,td.act details{margin-inline:0 var(--s1)}
+ tbody tr:hover td,table tr:hover td{background:none}
+ .pgrid{grid-template-columns:repeat(auto-fill,minmax(6.25rem,1fr));max-height:20rem}
+}
 @media(max-width:980px){
  .tiles{grid-template-columns:minmax(0,1fr)}.preview{position:static}
  .app{grid-template-columns:minmax(0,1fr)}
- .side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4);padding:var(--s3)}
- .nav{display:flex;flex-wrap:wrap}
- .side__foot{margin:0;margin-inline-start:auto;display:flex;align-items:center}
+ .side{position:static;height:auto;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s2) var(--s3);padding:var(--s2) var(--s3)}
+ .nav{grid-column:1/-1;grid-row:2;display:flex;flex-wrap:nowrap;overflow-x:auto;gap:var(--s1);scrollbar-width:none}
+ .nav::-webkit-scrollbar{display:none}
+ .nav a{flex:none;white-space:nowrap;padding:var(--s1) var(--s3)}
+ .side__foot{grid-column:2;grid-row:1;margin:0;display:flex;align-items:center}
  .state{display:none}
  .main{padding:var(--s4)}
  .band{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -155,6 +196,7 @@ details.adv[open] summary{margin-bottom:var(--s3)}
 
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+CSP_THUMBS = CSP.replace("img-src 'self' data:", "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net")
 HEADERS = {"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": CSP}
 
@@ -170,7 +212,8 @@ def doc(inner: str, status: int = 200, title: str = "Gatekeeper · Operador") ->
     page = ("<!doctype html><html lang=pt-BR><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<meta name=robots content=noindex><meta name=theme-color content=#000000><title>{e(title)}</title>"
             f"<style>{CSS}</style>{SPRITE}{inner}</html>")
-    return HTMLResponse(page, status, headers=HEADERS)
+    headers = {**HEADERS, "Content-Security-Policy": CSP_THUMBS} if "class=pgrid" in inner else HEADERS
+    return HTMLResponse(page, status, headers=headers)
 
 
 def simple(body: str, status: int = 200) -> HTMLResponse:

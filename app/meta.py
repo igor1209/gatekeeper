@@ -5,7 +5,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -51,6 +51,20 @@ def url_button(title: str, url: str) -> dict:
 def _button_template(text: str, buttons: list[dict]) -> dict:
     return {"attachment": {"type": "template", "payload": {
         "template_type": "button", "text": text, "buttons": buttons}}}
+
+
+THUMB_HOSTS = (".cdninstagram.com", ".fbcdn.net")
+
+
+def safe_thumb(url) -> str:
+    """Miniatura só se for https de um CDN da Meta. É o único tipo de imagem externa que o painel deixa carregar."""
+    try:
+        u = urlsplit(str(url or ""))
+    except ValueError:
+        return ""
+    host = (u.hostname or "").lower()
+    ok = u.scheme == "https" and not u.username and not u.password and u.port in (None, 443)
+    return str(url) if ok and host.endswith(THUMB_HOSTS) and len(str(url)) < 2000 else ""
 
 
 class MetaClient:
@@ -103,14 +117,16 @@ class MetaClient:
         except (KeyError, TypeError, ValueError):
             raise MetaError("timestamp ausente ou inválido") from None
 
-    def list_media(self, limit: int = 12) -> list[dict]:
-        """Últimos posts da conta, para o operador escolher a campanha. Só id, legenda curta, data e link."""
-        data = self._get(f"{self._ig_id}/media", "id,caption,media_type,permalink,timestamp", {"limit": limit}).get("data")
+    def list_media(self, limit: int = 24) -> list[dict]:
+        """Últimos posts da conta, para escolher a campanha. Só id, legenda curta, data, tipo e miniatura."""
+        data = self._get(f"{self._ig_id}/media", "id,caption,media_type,permalink,timestamp,media_url,thumbnail_url",
+                         {"limit": limit}).get("data")
         out = []
         for m in data if isinstance(data, list) else []:
             if isinstance(m, dict) and str(m.get("id", "")).isdigit():
                 out.append({"id": str(m["id"]), "caption": " ".join(str(m.get("caption") or "").split())[:80],
-                            "timestamp": str(m.get("timestamp") or "")[:10], "type": str(m.get("media_type") or "")})
+                            "timestamp": str(m.get("timestamp") or "")[:10], "type": str(m.get("media_type") or ""),
+                            "thumb": safe_thumb(m.get("thumbnail_url") or m.get("media_url"))})
         return out
 
     def reply_to_comment(self, comment_id: str, text: str) -> dict:

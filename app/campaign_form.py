@@ -140,16 +140,17 @@ def list_page(st, t, *, urls: dict, q: str = "", estado: str = "", hidden: str =
         flip, lab = ("0", "Retomar") if c.paused else ("1", "Pausar")
         sep = "&" if "?" in urls["new"] else "?"
         rows += (
-            f"<tr class='{'paused' if c.paused else ''}'><td><a class=name href='{urls['new']}{sep}editar={e(m)}'>{e(c.name)}</a></td>"
-            f"<td><small>{e(m)}</small></td><td>{e(c.keyword)}</td>"
-            f"<td><span class='chip {'soft' if c.paused else 'on'}'>{'pausada' if c.paused else 'ativa'}</span> "
+            f"<tr class='{'paused' if c.paused else ''}'><td class=nm><a class=name href='{urls['new']}{sep}editar={e(m)}'>{e(c.name)}</a>"
+            f"<small>Post {e(m)}</small></td><td data-l=Palavra>{e(c.keyword)}</td>"
+            f"<td class=st data-l=Estado><span class='chip {'soft' if c.paused else 'on'}'>{'pausada' if c.paused else 'ativa'}</span> "
             f"<span class='chip soft'>{'com trava' if c.gate else 'sem trava'}</span></td>"
-            f"<td class=num>{n[0]}</td><td class=num>{n[1]}</td><td class=num>{n[2]}</td>"
-            f"<td class=act><a class='btn sm' href='{urls['new']}{sep}duplicar={e(m)}'>Duplicar</a>"
-            f"<form method=post action={urls['pause']}>{hidden}<input type=hidden name=media_id value={e(m)}>"
+            f"<td class=num data-l=Comentários>{n[0]}</td><td class=num data-l=DMs>{n[1]}</td><td class=num data-l=Entregues>{n[2]}</td>"
+            f"<td class=act><form method=post action={urls['pause']}>{hidden}<input type=hidden name=media_id value={e(m)}>"
             f"<input type=hidden name=paused value={flip}><button class=sm>{lab}</button></form>"
+            f"<details class=more><summary class='btn sm'>Mais</summary><div class=menu>"
+            f"<a class='btn sm' href='{urls['new']}{sep}duplicar={e(m)}'>Duplicar</a>"
             f"<form method=post action={urls['delete']}>{hidden}<input type=hidden name=media_id value={e(m)}>"
-            f"<button class='sm danger'>Apagar</button></form></td></tr>")
+            f"<button class='sm danger'>Apagar</button></form></div></details></td></tr>")
     sel = lambda v: " selected" if estado == v else ""
     export = f"<a class='btn sm' href={urls['export']}>Exportar CSV</a>" if urls.get("export") else ""
     bar = (f"<form class=panel__bar method=get action={urls['list']}><input class=grow type=search name=q value='{e(q)}' "
@@ -158,7 +159,7 @@ def list_page(st, t, *, urls: dict, q: str = "", estado: str = "", hidden: str =
            f"<option value=pausadas{sel('pausadas')}>Pausadas</option></select><button class=sm>Filtrar</button>{export}"
            f"<a class='btn sm solid' href={urls['new']}>Nova campanha</a></form>")
     if rows:
-        body = (f"<div class=tablewrap><table><tr><th>Nome</th><th>Post</th><th>Palavra</th><th>Estado</th><th class=num>Coment.</th>"
+        body = (f"<div class=tablewrap><table><tr class=hd><th>Campanha</th><th>Palavra</th><th>Estado</th><th class=num>Coment.</th>"
                 f"<th class=num>DMs</th><th class=num>Entreg.</th><th></th></tr>{rows}</table></div>")
     else:
         body = ("<p class=empty>Nenhuma campanha com esses filtros.</p>" if camps else
@@ -167,27 +168,60 @@ def list_page(st, t, *, urls: dict, q: str = "", estado: str = "", hidden: str =
     return f"{err}<section class=panel>{bar}{body}<div class=panel__foot>{len(shown)} de {len(camps)} campanha(s)</div></section>"
 
 
+_TYPES = {"CAROUSEL_ALBUM": "Carrossel", "VIDEO": "Vídeo", "IMAGE": "Imagem"}
+
+
+def _recent_posts(st, t, acc) -> list[dict]:
+    """Últimos posts da conta do cliente (ou da conta própria). Qualquer falha da Meta vira lista vazia, nunca erro 500."""
+    reg = getattr(st, "registry", None)
+    try:
+        if acc is not None:
+            if acc.status != "ok" or reg is None or not getattr(st.settings, "connect_enabled", False):
+                return []
+            client = reg.meta_for(acc)
+        elif t.id == DEFAULT_TENANT:
+            client = getattr(st, "meta", None)
+        else:
+            return []
+        return client.list_media() if client is not None else []
+    except Exception as exc:  # noqa: BLE001
+        log.warning("lista de posts do cliente %s falhou: %s", t.id, type(exc).__name__)
+        return []
+
+
+def post_picker(posts: list[dict], used: set) -> str:
+    """Grade de posts para escolher com um clique. Radio de verdade, então funciona sem JavaScript e pelo teclado."""
+    e = ui.e
+    cards = ""
+    for p in posts:
+        busy = p["id"] in used
+        kind = _TYPES.get(p.get("type", ""), "Post")
+        img = (f"<img src='{e(p['thumb'])}' alt='' loading=lazy decoding=async referrerpolicy=no-referrer>" if p.get("thumb")
+               else f"<span class=nothumb>{e(kind)}</span>")
+        tag = "<i class=chip-used>já tem campanha</i>" if busy else ""
+        cards += (f"<label class='pcard{' used' if busy else ''}'><input type=radio name=media_id value={e(p['id'])} required"
+                  f"{' disabled' if busy else ''}><span class=pbox><span class=pimg>{img}</span>"
+                  f"<b>{e(p['timestamp'])} · {e(kind)}</b><small>{e(p['caption'] or 'Sem legenda')}</small>{tag}</span></label>")
+    return ("<fieldset class=picker><legend>Escolha o post<small>Clique no post que vai receber a automação.</small></legend>"
+            f"<div class=pgrid>{cards}</div></fieldset>")
+
+
 def form_page(st, t, *, urls: dict, msg: str = "", values: dict | None = None, edit: bool = False, hidden: str = "") -> str:
     """Padrão Form: um formulário só, em duas colunas, com o quadro "o que a pessoa vive" ao lado."""
     e = ui.e
     v = values or {}
     acc = st.db.get_account(t.id)
     posts, note = [], ""
-    reg = getattr(st, "registry", None)
-    if not edit and acc is not None and acc.status == "ok" and reg is not None and getattr(st.settings, "connect_enabled", False):
-        client = reg.meta_for(acc)
-        try:
-            posts = client.list_media() if client is not None else []
-        except Exception as exc:  # noqa: BLE001 - qualquer falha da Meta vira aviso, nunca erro 500
-            log.warning("lista de posts do cliente %s falhou: %s", t.id, type(exc).__name__)
+    if not edit:
+        posts = _recent_posts(st, t, acc)
         if not posts:
             note = "<p class=note>Não consegui listar os posts agora. Cole o número do post no campo abaixo.</p>"
     if edit:
         pick = (f"<input type=hidden name=media_id value={e(v.get('media_id', ''))}><input type=hidden name=edit value=1>"
                 f"<p class=note>Post <b>{e(v.get('media_id', ''))}</b>. Para mudar de post, use Duplicar.</p>")
     elif posts:
-        options = "".join(f"<option value={e(p['id'])}>{e(p['timestamp'])} · {e(p['caption'] or p['type'])}</option>" for p in posts)
-        pick = f"<label>Post<select name=media_id required>{options}</select></label>"
+        used = set(st.all_posts()) if t.id == DEFAULT_TENANT and hasattr(st, "all_posts") else set(st.db.campaigns(t.id))
+        pick = post_picker(posts, used)
     else:
         pick = "<label>Número do post<input name=media_id inputmode=numeric pattern=[0-9]{5,25} required></label>"
     gate_on = bool(v.get("gate", True))

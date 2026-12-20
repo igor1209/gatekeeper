@@ -145,7 +145,7 @@ def test_panel_shows_connection_state_and_counts():
     st.db.upsert_account(b, "IGB", "loja_b", "blob", "2999-01-01T00:00:00+00:00")
     st.db.claim("c1", "MX", "u1", b)
     page = c.get("/admin/clientes").text
-    assert "Sem conta conectada" in page and "Conectado" in page and "@loja_b" in page and "<td class=num>1</td>" in page
+    assert "Sem conta conectada" in page and "Conectado" in page and "@loja_b" in page and ">1</td>" in page
     st.db.set_account_status(b, "reconnect")
     assert "Precisa reconectar" in c.get("/admin/clientes").text
     assert a in page

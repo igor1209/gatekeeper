@@ -203,10 +203,12 @@ def add_admin_routes(app: FastAPI, st) -> None:
         tid = html.escape(t.id)
         flip = "resume" if paused else "pause"
         return (
-            f"<tr class='{'paused' if paused else ''}'><td><a class=name href=/admin/clientes/{tid}>{html.escape(t.name)}</a>"
-            f"{' <span class=\'chip bad\'>pausado</span>' if paused else ''}<br><small>{tid}</small></td><td>{conn_of(t)}</td>"
-            f"<td class=num>{n[0]}</td><td class=num>{n[1]}</td><td class=num>{n[2]}</td><td class=num>{n[3]}</td>"
-            f"<td class=num>{len(st.db.campaigns(t.id))}</td><td class=act><a class='btn sm' href=/admin/clientes/{tid}>Abrir</a>"
+            f"<tr class='{'paused' if paused else ''}'><td class=nm><a class=name href=/admin/clientes/{tid}>{html.escape(t.name)}</a>"
+            f"{' <span class=\'chip bad\'>pausado</span>' if paused else ''}<small>{tid}</small></td>"
+            f"<td class=wide data-l=Instagram>{conn_of(t)}</td>"
+            f"<td class=num data-l=Comentários>{n[0]}</td><td class=num data-l=DMs>{n[1]}</td><td class=num data-l=Entregues>{n[2]}</td>"
+            f"<td class=num data-l=Erros>{n[3]}</td><td class=num data-l=Campanhas>{len(st.db.campaigns(t.id))}</td>"
+            f"<td class=act><a class='btn sm' href=/admin/clientes/{tid}>Abrir</a>"
             f"<form method=post action=/admin/tenants/{flip}><input type=hidden name=tenant_id value={tid}>"
             f"<button class=sm>{'Reativar' if paused else 'Pausar'}</button></form></td></tr>")
 
@@ -448,7 +450,7 @@ def add_admin_routes(app: FastAPI, st) -> None:
                f"<option value=ativos{sel('ativos')}>Ativos</option><option value=pausados{sel('pausados')}>Pausados</option></select>"
                "<button class=sm>Filtrar</button></form>")
         if tenants:
-            table = ("<div class=tablewrap><table><tr><th>Cliente</th><th>Instagram</th><th class=num>Coment.</th><th class=num>DMs</th>"
+            table = ("<div class=tablewrap><table><tr class=hd><th>Cliente</th><th>Instagram</th><th class=num>Coment.</th><th class=num>DMs</th>"
                      "<th class=num>Entreg.</th><th class=num>Erros</th><th class=num>Camp.</th><th></th></tr>"
                      + "".join(tenant_row(t) for t in tenants) + "</table></div>")
         else:

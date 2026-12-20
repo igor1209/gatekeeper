@@ -106,7 +106,7 @@ def test_page_lists_posts_from_the_instagram_account_and_escapes_them():
     st.db.upsert_account(tid, "IGA", "conta_a", vault.encrypt(vault.load_key(KEY), "TOK", vault.aad_for(tid, "IGA")),
                          "2030-01-01T00:00:00+00:00")
     page = c.get(f"/admin/clientes/{tid}/campanhas/nova").text
-    assert f"<option value={MEDIA}>" in page and "<script>" not in page and "&lt;script&gt;" in page
+    assert f"name=media_id value={MEDIA}" in page and "<script>" not in page and "&lt;script&gt;" in page
 
 
 def test_page_falls_back_to_manual_number_when_meta_fails():
@@ -175,3 +175,62 @@ def test_conversation_texts_dates_and_preview():
     assert "Prévia da conversa" in page and "Fala! Toca aqui" in page and "Segue loja_a antes" in page and "value='2030-05-01'" in page
     for bad in ("&gate_button=" + "x" * 21, "&follow_text={nome}", "&active_until=amanha", "&gate_text=" + "y" * 700):
         assert c.post("/admin/campaigns/save", content=base + bad, headers=OK).status_code == 400
+
+
+CDN = "https://scontent.cdninstagram.com/v/t51/a.jpg?x=1"
+
+
+def _connected(posts):
+    st, c, tid = setup(connect=True, posts=posts)
+    st.db.upsert_account(tid, "IGA", "conta_a", vault.encrypt(vault.load_key(KEY), "TOK", vault.aad_for(tid, "IGA")),
+                         "2030-01-01T00:00:00+00:00")
+    return st, c, tid
+
+
+def test_picker_shows_thumbnail_and_opens_csp_only_on_that_page():
+    posts = [{"id": MEDIA, "caption": "Meu carrossel", "timestamp": "2026-12-20", "type": "CAROUSEL_ALBUM", "thumb": CDN}]
+    _st, c, tid = _connected(posts)
+    r = c.get(f"/admin/clientes/{tid}/campanhas/nova")
+    assert f"<img src='{CDN}'" in r.text and "referrerpolicy=no-referrer" in r.text and "Carrossel" in r.text
+    assert "https://*.cdninstagram.com" in r.headers["content-security-policy"]
+    other = c.get(f"/admin/clientes/{tid}")
+    assert "cdninstagram" not in other.headers["content-security-policy"]
+
+
+def test_picker_without_thumbnail_and_with_already_used_post():
+    posts = [{"id": MEDIA, "caption": "", "timestamp": "2026-12-20", "type": "VIDEO", "thumb": ""},
+             {"id": "999999999999", "caption": "Outro", "timestamp": "2026-12-19", "type": "IMAGE", "thumb": ""}]
+    _st, c, tid = _connected(posts)
+    assert save(c, tid).status_code == 303
+    page = c.get(f"/admin/clientes/{tid}/campanhas/nova").text
+    assert "Sem legenda" in page and "<img" not in page and "já tem campanha" in page
+    assert f"value={MEDIA} required disabled" in page and "value=999999999999 required>" in page
+
+
+def test_own_account_form_uses_the_operator_meta_client():
+    st, c, _ = setup()
+
+    class Own:
+        def list_media(self, limit=24):
+            return [{"id": MEDIA, "caption": "Minha legenda", "timestamp": "2026-12-20", "type": "IMAGE", "thumb": ""}]
+    st.meta = Own()
+    page = c.get("/admin/conta/campanhas/nova").text
+    assert "Minha legenda" in page and f"name=media_id value={MEDIA}" in page and "Número do post" not in page
+
+
+def test_safe_thumb_only_accepts_https_meta_cdn():
+    from app.meta import safe_thumb
+    assert safe_thumb(CDN) and safe_thumb("https://x.fbcdn.net/a.jpg")
+    for bad in ("http://x.cdninstagram.com/a.jpg", "https://evil.com/a.jpg", "https://cdninstagram.com.evil.com/a.jpg",
+                "https://u:p@x.cdninstagram.com/a.jpg", "javascript:alert(1)", "https://x.cdninstagram.com:8443/a.jpg", None, ""):
+        assert safe_thumb(bad) == ""
+
+
+def test_tables_carry_row_labels_and_a_more_menu_for_small_screens():
+    _st, c, tid = setup()
+    assert save(c, tid).status_code == 303
+    camp = c.get(f"/admin/clientes/{tid}").text
+    assert "<tr class=hd>" in camp and "data-l=Comentários" in camp and "<details class=more>" in camp
+    assert "Duplicar" in camp and "Apagar" in camp
+    clients = c.get("/admin/clientes").text
+    assert "<tr class=hd>" in clients and "data-l=Instagram" in clients
