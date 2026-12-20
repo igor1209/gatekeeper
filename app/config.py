@@ -30,6 +30,17 @@ class Settings:
     agent_session_days: int = 7  # sessões inativas há mais que isso são apagadas na Anthropic
     pii_key: str = ""  # chave do HMAC dos IDs guardados no banco
     retention_days: int = 90  # registros mais antigos são apagados
+    app_env: str = "production"  # APP_ENV=dev libera o login admin/admin, só em conexão local
+    admin_user: str = ""  # login do operador em /admin: ADMIN_USER + ADMIN_PASSWORD_HASH
+    admin_password_hash: str = ""  # gerado com: python -m scripts.hash_password
+    token_enc_key: str = ""  # 32 bytes em base64: cifra os tokens dos clientes (multi-cliente)
+    ig_app_id: str = ""  # client_id do login da Meta
+    ig_app_secret: str = ""  # padrão: app_secret
+    public_base_url: str = ""  # ex.: https://exemplo.fly.dev, sem barra final
+
+    @property
+    def connect_enabled(self) -> bool:
+        return bool(self.token_enc_key and self.ig_app_id and self.public_base_url)
 
     @property
     def whatsapp_enabled(self) -> bool:
@@ -70,7 +81,16 @@ def load_settings() -> Settings:
         agent_session_days=int(env("AGENT_SESSION_DAYS", "7")),
         pii_key=env("PII_HASH_KEY", ""),
         retention_days=int(env("RETENTION_DAYS", "90")),
+        app_env=env("APP_ENV", "production").lower(),
+        admin_user=env("ADMIN_USER", ""),
+        admin_password_hash=env("ADMIN_PASSWORD_HASH", ""),
+        token_enc_key=env("TOKEN_ENC_KEY", ""),
+        ig_app_id=env("IG_APP_ID", ""),
+        ig_app_secret=env("IG_APP_SECRET", ""),
+        public_base_url=env("PUBLIC_BASE_URL", "").rstrip("/"),
     )
+    if not s.ig_app_secret:
+        s = dataclasses.replace(s, ig_app_secret=s.app_secret)
     if not s.pii_key:  # sem chave própria, usa o App Secret (trocá-lo muda os hashes: dedupe recomeça)
         s = dataclasses.replace(s, pii_key=s.app_secret)
     missing = [n for n, v in (("IG_ID", s.ig_id), ("IG_ACCESS_TOKEN", s.access_token),
