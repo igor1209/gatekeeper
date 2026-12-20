@@ -477,10 +477,11 @@ def add_admin_routes(app: FastAPI, st) -> None:
         tot = [sum(r[i] or 0 for r in rows) for i in (1, 2, 3, 4)]
         band = "".join(f"<div><span>{n}</span><b>{v}</b></div>"
                        for n, v in zip(("Comentários", "DMs enviadas", "Entregues", "Erros"), tot, strict=True))
-        mx = max([r[1] or 0 for r in rows] + [1])
+        own_rows = st.db.stats(DEFAULT_TENANT)  # o funil é só da conta própria; os números do topo somam todas as contas
+        mx = max([r[1] or 0 for r in own_rows] + [1])
         posts = st.all_posts()
         funnel = "".join(
-            ui.funnel_row(posts[m].name if m in posts else "—", m, c or 0, d or 0, e or 0, mx) for m, c, d, e, x in rows)
+            ui.funnel_row(posts[m].name if m in posts else "—", m, c or 0, d or 0, e or 0, mx) for m, c, d, e, x in own_rows)
         own = ("<section class=card><h2>Funil da conta própria</h2><p class=lead>Cada barra mostra a queda por campanha. "
                "Só contagens, sem dados pessoais.</p>"
                "<div class=legend><span>Comentários</span><span>DMs enviadas</span><span>Entregues</span></div>"
@@ -490,5 +491,5 @@ def add_admin_routes(app: FastAPI, st) -> None:
         tiles = ("<div class=tiles>"
                  f"<a class=tile href=/admin/clientes><b>{len(clients)}</b><span>Clientes, {connected} com Instagram conectado. Abrir</span></a>"
                  f"<a class=tile href=/admin/conta><b>{len(posts)}</b><span>Campanhas na conta própria. Abrir</span></a></div>")
-        head = "<div class=head><div><h1>Visão geral</h1><p>Resumo da conta própria e atalhos para clientes e campanhas.</p></div></div>"
+        head = "<div class=head><div><h1>Visão geral</h1><p>Totais de todas as contas e atalhos para clientes e campanhas.</p></div></div>"
         return view(f"{head}<div class=band>{band}</div>{tiles}{own}", "home")

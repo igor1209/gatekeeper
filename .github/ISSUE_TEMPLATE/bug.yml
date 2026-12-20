@@ -1,0 +1,20 @@
+name: Bug
+description: Algo não funciona como o README diz
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: O que aconteceu
+      description: E o que você esperava. Não cole tokens, IDs de conta nem dados de pessoas.
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes:
+      label: Como reproduzir
+    validations: {required: true}
+  - type: input
+    id: env
+    attributes:
+      label: Ambiente
+      placeholder: Python 3.12, Docker, Fly.io

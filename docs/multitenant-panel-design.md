@@ -1,10 +1,10 @@
 # Gatekeeper para clientes: painel privado, login e conexão em um clique
 
-Estado: desenho, sem código. Escrito em 20/12/2026.
+Estado: as etapas 1 a 5 estão implementadas e testadas com a Meta simulada. As etapas 6 e 7 (App Review e abertura pública) não existem. Escrito em 20/12/2026.
 
 ## Objetivo
 
-Hoje o Gatekeeper é um bot de uma conta só: eu edito `posts.yaml`, mexo no painel da Meta e faço deploy.
+Hoje o Gatekeeper é um bot de uma conta só: o operador edita `posts.yaml`, mexe no painel da Meta e faz o deploy.
 O alvo é o inverso: **o cliente entra, conecta o Instagram com um botão, escolhe o post, escreve a mensagem em um formulário e acompanha os resultados no painel dele. Toda a parte difícil (app da Meta, webhook, token, renovação, limites, segurança) fica comigo e é invisível para ele.**
 
 ## O que o cliente vê (e só isso)
@@ -39,7 +39,7 @@ Fontes: [Business Login for Instagram](https://developers.facebook.com/documenta
 
 ## O gargalo: a Meta, não o código
 
-Sem Advanced Access, **só contas que eu adicionar como testadoras ou administradoras funcionam**. Para cliente real, o App Review (com vídeo mostrando o uso de cada permissão) e a Business Verification são obrigatórios, e o tempo deles não depende de mim. Enquanto isso, o piloto roda com 2 ou 3 contas conhecidas adicionadas como testadoras.
+Sem Advanced Access, **só contas adicionadas como testadoras ou administradoras funcionam**. Para cliente real, o App Review (com vídeo mostrando o uso de cada permissão) e a Business Verification são obrigatórios, e o tempo deles não depende de mim. Enquanto isso, o piloto roda com 2 ou 3 contas conhecidas adicionadas como testadoras.
 
 **Sem CNPJ não há caminho para clientes reais.** A documentação da Meta diz que a Business Verification é exigida de todo app que pede Advanced Access, e que a verificação individual deixa de valer depois que a de empresa é concluída. Não encontrei nenhum caminho para uma pessoa sem empresa registrada obter Advanced Access em um app que atende terceiros. O caminho usual no Brasil é abrir um **MEI** (o registro é feito no portal gov.br) e usar o Cartão CNPJ e o CCMEI na verificação, com o nome da empresa exatamente igual ao dos documentos. Os documentos aceitos vêm de guias de terceiros e não da Meta: confirme no Centro de Segurança do Gerenciador de Negócios. Antes de abrir o MEI, vale falar com um contador sobre custos e obrigações, porque isso é uma decisão sua e eu não dou aconselhamento financeiro ou legal.
 
@@ -97,21 +97,21 @@ Lista de clientes, estado de cada conexão, erros e contagens por cliente, inter
 - Assinatura do webhook, limite de corpo, interruptor e freio já existem e passam a ser por cliente.
 - **Abuso:** um cliente pode usar o bot para spam. Teto de DMs por hora e por dia por cliente, pausa automática ao exceder, Termos de uso que proíbem spam.
 - Links permitidos: `https`, e lista de domínios por cliente que o operador pode ampliar.
-- **LGPD:** o cliente é o controlador e eu sou o operador dos dados. Precisa de Termos, Política de Privacidade, contrato de tratamento e as URLs que a Meta exige para apps em modo Live (política de privacidade e **URL de exclusão de dados**, que o app precisa implementar). A política atual (`PRIVACY.md`) vira a base.
+- **LGPD:** o cliente é o controlador e quem opera o serviço é o operador dos dados. Precisa de Termos, Política de Privacidade, contrato de tratamento e as URLs que a Meta exige para apps em modo Live (política de privacidade e **URL de exclusão de dados**, que o app precisa implementar). A política atual (`PRIVACY.md`) vira a base.
 - **Decisão tomada: o painel mostra o @ e o texto do comentário.** Hoje o banco guarda só um hash, então isso volta a guardar dados pessoais de quem comentou. Regras para manter isso defensável: guardar só o que o painel mostra (@, texto, estado); **prazo padrão de 30 dias, depois apagar** (o hash de duplicidade continua pelos 90 dias já definidos); colunas do @ e do texto criptografadas; acesso só com o `tenant_id` do cliente; o cliente pode apagar tudo a qualquer momento; `PRIVACY.md`, a política pública e o contrato de tratamento passam a dizer isso. Atenuante: o comentário e o @ já são públicos no post do cliente.
 - Log de auditoria de ações do cliente e do operador, sem dados pessoais.
 - Banco: SQLite basta para o piloto. Passar para Postgres quando houver mais de algumas dezenas de clientes ativos ou quando for preciso mais de uma máquina.
 
 ## Etapas
 
-0. **Pré-requisito do Igor, fora do código:** uma empresa registrada (MEI) para a Business Verification, mais política de privacidade pública, URL de exclusão de dados e vídeo de uso para o App Review. Sem isso as etapas 6 e 7 não andam.
+0. **Pré-requisito, fora do código:** uma empresa registrada (MEI) para a Business Verification, mais política de privacidade pública, URL de exclusão de dados e vídeo de uso para o App Review. Sem isso as etapas 6 e 7 não andam.
 1. **Tenancy no código atual:** `tenant_id` em tudo, contexto por cliente, `campaigns` no banco, os 79 testes continuando a passar e novos testes de isolamento. A conta própria vira o primeiro tenant.
 2. **Conectar Instagram:** OAuth, troca de token, cofre criptografado, assinatura do webhook por conta, renovação e estado "reconectar".
 3. **Campanhas:** seletor de post pela API, formulário com prévia, pausar, encerrar.
 4. **Login e painel:** link por e-mail, sessão, painel de entregas, tela da conta, exclusão de dados.
 5. **Endurecimento e piloto:** testes de isolamento e de abuso, painel do operador, 2 ou 3 contas testadoras.
 6. **App Review:** envio com vídeo; ajustes conforme a resposta.
-7. **Abertura:** cobrança (Pix ou cartão), Termos, onboarding público.
+7. **Abertura pública:** termos e onboarding. Fora do escopo deste projeto aberto, que é de portfólio.
 
 As etapas 1 a 5 não dependem da aprovação da Meta e podem ser feitas e testadas com contas testadoras.
 
@@ -119,9 +119,9 @@ As etapas 1 a 5 não dependem da aprovação da Meta e podem ser feitas e testad
 
 Tomadas em 20/12/2026:
 
-1. **Login por link no e-mail.** Exige uma conta num serviço de e-mail transacional, que o Igor vai criar. A chave de API dele vai só para o segredo do Fly e nunca para o repositório nem para o chat.
+1. **Login por link no e-mail.** Exige uma conta num serviço de e-mail transacional, a ser criada por quem opera. A chave de API vai só para o segredo do servidor e nunca para o repositório.
 2. **Painel com @ e texto do comentário**, com retenção de 30 dias, como descrito acima.
-3. **Sem CNPJ ainda.** Etapas 1 a 5 seguem com contas testadoras. As etapas 6 e 7 (App Review e abertura) ficam bloqueadas até existir uma empresa para a Business Verification.
+3. **Sem empresa registrada.** As etapas 1 a 5 seguem com contas testadoras. As etapas 6 e 7 (App Review e abertura) ficam bloqueadas até existir uma empresa para a Business Verification.
 
 Em aberto:
 
