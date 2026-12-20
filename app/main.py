@@ -263,7 +263,11 @@ def create_app(state: State | None = None) -> FastAPI:
             background.add_task(handle_postback, pb, st, ctx)
         return Response(status_code=200)  # responder rápido; a Meta reenvia se demorar
 
+    from . import admin_ui
+    admin_ui.add_assets(app)
     add_admin_routes(app, app.state.bot)
+    from .client_panel import add_client_routes
+    add_client_routes(app, app.state.bot)
     # as rotas /connect só existem com TOKEN_ENC_KEY + IG_APP_ID + PUBLIC_BASE_URL
     from .connect import add_connect_routes
     add_connect_routes(app, app.state.bot)

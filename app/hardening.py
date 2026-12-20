@@ -34,7 +34,7 @@ GENERIC = {400: "pedido inválido", 401: "não autorizado", 403: "negado", 404: 
            405: "método não permitido", 413: "pedido grande demais", 421: "não encontrado", 429: "muitas requisições"}
 OPEN = ("/health", "/robots.txt")                    # nunca limitadas nem bloqueadas
 SIGNED = ("/webhook", "/whatsapp/webhook")           # a Meta chama; quem protege é a assinatura
-SENSITIVE = ("/admin", "/connect")                   # painel e conexão: limite por IP
+SENSITIVE = ("/admin", "/connect", "/painel")                 # painel e conexão: limite por IP
 WINDOW, SENSITIVE_MAX = 60, 60                       # 60 pedidos por minuto por IP
 SCAN_MAX, BLOCK_S = 20, 600                          # 20 respostas 404/405 em 1 min: IP bloqueado por 10 min
 CAP = 5000                                           # IPs guardados; passou disso, esquece (memória limitada)
