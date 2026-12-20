@@ -18,6 +18,7 @@ from .webhook import Comment, Postback, parse_comments, parse_postbacks, valid_s
 MAX_BODY = 256 * 1024  # webhooks da Meta são pequenos; recusa corpo maior antes de processar
 log = logging.getLogger("bot")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # o INFO do httpx imprime a URL com o appsecret_proof
 
 
 class State:
